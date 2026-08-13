@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -76,11 +77,35 @@ def _run_cmd(cmd: list[str], timeout: int = 10) -> tuple[int, str]:
         return 124, f"command timed out: {cmd[0]}"
 
 
+def _get_vgpu_quota_mb() -> Optional[int]:
+    """从 mx-smi 默认输出的 Sliced GPU 表格解析 vGPU 显存配额（MB）。
+
+    物理卡显存（如 C500 为 64G）与 vGPU 实例配额（如 16G）不同，
+    实例实际可用以 Vram Quota 为准。解析成功则无需 import torch（省数秒）。
+    """
+    code, out = _run_cmd(["mx-smi"])
+    if code != 0:
+        return None
+    in_sliced = False
+    for line in out.splitlines():
+        if "Sliced GPU" in line:
+            in_sliced = True
+            continue
+        if not in_sliced:
+            continue
+        if "Vram Quota" in line or "+--" in line or "===" in line:
+            continue
+        m = re.search(r"(\d+)/(\d+)\s*MiB", line)
+        if m:
+            # Vram Quota 形如 12906/16000 MiB → 配额 = 16000
+            return int(m.group(2))
+    return None
+
+
 def _get_torch_visible_memory_mb() -> Optional[int]:
     """获取 PyTorch 实际可见显存（MB）。
 
-    mx-smi 显示的是物理卡显存（如 C500 为 64G），但 vGPU 实例的实际配额
-    以 PyTorch 可见显存为准（如 16G vGPU 实例 PyTorch 可见 15.22 GiB）。
+    仅当 mx-smi 无法给出 vGPU 配额时使用（import torch 较慢，作保底）。
     """
     try:
         import torch
@@ -110,8 +135,10 @@ def check_mx_smi() -> tuple[str, int, int, str]:
             count += 1
     if count == 0:
         count = max(1, len([l for l in out.splitlines() if "GPU" in l and "%" in l]))
-    # 显存：优先用 PyTorch 可见显存（vGPU 实例实际配额），失败则解析 mx-smi --show-memory
-    memory_mb = _get_torch_visible_memory_mb() or 0
+    # 显存：优先 mx-smi Vram Quota（vGPU 实例实际配额，快）；失败则 PyTorch 可见显存；再失败解析物理卡
+    memory_mb = _get_vgpu_quota_mb() or 0
+    if memory_mb == 0:
+        memory_mb = _get_torch_visible_memory_mb() or 0
     if memory_mb == 0:
         _, mem_out = _run_cmd(["mx-smi", "--show-memory"])
         for line in mem_out.splitlines():
@@ -132,6 +159,18 @@ def check_python() -> CheckResult:
 
 
 def check_torch() -> CheckResult:
+    # 快路径：读包元数据版本（含 +metax 标记，不 import torch 省数秒）
+    try:
+        from importlib.metadata import PackageNotFoundError, version as pkg_version
+
+        ver = pkg_version("torch")
+    except PackageNotFoundError:
+        ver = None
+    if ver:
+        detail = f"torch {ver}"
+        if any(m in ver for m in METAX_MARKERS):
+            return CheckResult("torch", STATUS_OK, detail, "国产适配版")
+    # 慢路径：无 metax 标记或未安装 → import 确认（罕见场景）
     try:
         import torch
 

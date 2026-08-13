@@ -3,15 +3,89 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
+from typing import Optional
 
 import typer
 from rich.console import Console
+from rich.progress import (
+    BarColumn,
+    Progress,
+    SpinnerColumn,
+    TextColumn,
+    TimeElapsedColumn,
+)
 from rich.table import Table
 
 from mxdeploy.bench.benchmark import run_benchmark
+from mxdeploy.tips import BENCH_TIPS, tip
 
 console = Console()
+
+
+def _bench_with_progress(
+    base_url: str,
+    model: Optional[str],
+    requests: int,
+    concurrency: int,
+    max_tokens: int,
+):
+    """交互终端：spinner + 进度条 + 轮换话术。"""
+    start = time.time()
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("[bold cyan]{task.description}[/]"),
+        BarColumn(bar_width=28),
+        TextColumn("[bold]{task.completed}/{task.total}[/]"),
+        TimeElapsedColumn(),
+        console=console,
+        transient=True,
+    ) as progress:
+        task = progress.add_task(tip(BENCH_TIPS, 0), total=requests)
+
+        def on_progress(done: int, total: int) -> None:
+            idx = int(time.time() - start) // 2
+            progress.update(task, completed=done, description=tip(BENCH_TIPS, idx))
+
+        return run_benchmark(
+            base_url=base_url,
+            model=model,
+            requests=requests,
+            concurrency=concurrency,
+            max_tokens=max_tokens,
+            on_progress=on_progress,
+        )
+
+
+def _bench_with_text(
+    base_url: str,
+    model: Optional[str],
+    requests: int,
+    concurrency: int,
+    max_tokens: int,
+):
+    """非交互终端：每 10 秒打印一行话术 + 进度。"""
+    start = time.time()
+    state = {"last": 0.0}
+
+    def on_progress(done: int, total: int) -> None:
+        now = time.time()
+        if now - state["last"] >= 10 or done >= total:
+            console.print(
+                f"[cyan]⏳ {tip(BENCH_TIPS, int(now - start) // 10)}（{done}/{total}，已用 {int(now - start)}s）[/]"
+            )
+            state["last"] = now
+
+    return run_benchmark(
+        base_url=base_url,
+        model=model,
+        requests=requests,
+        concurrency=concurrency,
+        max_tokens=max_tokens,
+        on_progress=on_progress,
+    )
+
 
 
 def run(
@@ -25,13 +99,22 @@ def run(
 ) -> None:
     """性能测试：对已部署的服务做压测，输出吞吐/延迟/显存报告。"""
     try:
-        report = run_benchmark(
-            base_url=base_url,
-            model=model,
-            requests=requests,
-            concurrency=concurrency,
-            max_tokens=max_tokens,
-        )
+        if console.is_terminal:
+            report = _bench_with_progress(
+                base_url=base_url,
+                model=model,
+                requests=requests,
+                concurrency=concurrency,
+                max_tokens=max_tokens,
+            )
+        else:
+            report = _bench_with_text(
+                base_url=base_url,
+                model=model,
+                requests=requests,
+                concurrency=concurrency,
+                max_tokens=max_tokens,
+            )
     except RuntimeError as e:
         console.print(f"[bold red]✗ {e}[/]")
         raise typer.Exit(1)

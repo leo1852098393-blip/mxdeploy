@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
+import time
 
 import typer
 from rich.console import Console
+from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.table import Table
 
 from mxdeploy.envcheck.detector import STATUS_ERROR, STATUS_WARN, EnvReport, run_all
+from mxdeploy.tips import INIT_TIPS, tip
 
 console = Console()
 
@@ -20,12 +24,61 @@ _STATUS_STYLE = {
 }
 
 
+def _run_with_progress() -> EnvReport:
+    """执行检测：终端模式显示轮换话术进度条，非终端退化为一行提示。"""
+    holder: dict = {"report": None, "error": None}
+
+    def work() -> None:
+        try:
+            holder["report"] = run_all()
+        except Exception as e:  # pragma: no cover
+            holder["error"] = e
+
+    if console.is_terminal:
+        start = time.time()
+        with Progress(
+            SpinnerColumn(),
+            TextColumn("[bold cyan]{task.description}[/]"),
+            console=console,
+            transient=True,
+        ) as progress:
+            task = progress.add_task(tip(INIT_TIPS, 0), total=None)
+            t = threading.Thread(target=work, daemon=True)
+            t.start()
+            while t.is_alive():
+                progress.update(
+                    task,
+                    description=tip(INIT_TIPS, int(time.time() - start) // 2),
+                )
+                time.sleep(0.15)
+        if holder["error"]:
+            raise holder["error"]
+        return holder["report"]
+
+    # 非终端：每 1.5 秒打印一条轮换话术（检测过程短暂，最多轮换几条）
+    start = time.time()
+    last_print = 0.0
+    idx = 0
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    while t.is_alive():
+        now = time.time()
+        if now - last_print >= 1.5:
+            console.print(f"[cyan]⏳ {tip(INIT_TIPS, idx)}[/]")
+            idx += 1
+            last_print = now
+        time.sleep(0.2)
+    if holder["error"]:
+        raise holder["error"]
+    return holder["report"]
+
+
 def run(
     format: str = typer.Option("table", "--format", help="输出格式: table / json"),
     exit_code: bool = typer.Option(False, "--exit-code", help="存在 error 项时以非零码退出（便于 CI）"),
 ) -> None:
     """环境体检：检测 mx-smi / torch / vLLM / 系统信息。"""
-    report = run_all()
+    report = _run_with_progress()
 
     if format == "json":
         console.print(json.dumps(report.summary(), ensure_ascii=False, indent=2))

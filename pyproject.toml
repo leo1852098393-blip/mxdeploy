@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mxdeploy"
-version = "0.2.1"
+version = "0.2.2"
 description = "国产 GPU (MetaX 曦云 C500 / MXMACA) 一键部署 + 评测 + AI 排障 CLI 工具"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -21,6 +21,8 @@ dependencies = [
     "typer>=0.12",
     "rich>=13.0",
     "PyYAML>=6.0",
+    "huggingface_hub>=0.24",
+    "tqdm>=4.60",
 ]
 
 [project.optional-dependencies]

@@ -138,6 +138,27 @@ class TestRunBenchmark:
             assert len(report.samples) == 3
             assert report.success_rate == 1.0
 
+    def test_on_progress_callback(self):
+        """进度回调应随完成数递增，最终等于总请求数。"""
+        with mock.patch("urllib.request.urlopen") as mock_open, mock.patch(
+            "mxdeploy.bench.benchmark._sample_one"
+        ) as mock_sample:
+            mock_open.return_value.__enter__.return_value.status = 200
+            mock_open.return_value.__enter__.return_value.read.return_value = b'{"data":[{"id":"qwen"}]}'
+            mock_sample.return_value = SampleResult(ttft_ms=50, total_ms=500, tokens=64)
+
+            calls = []
+
+            def on_progress(done, total):
+                calls.append((done, total))
+
+            run_benchmark(
+                "http://127.0.0.1:8000", None, requests=4, concurrency=2,
+                max_tokens=64, on_progress=on_progress,
+            )
+            assert calls[-1] == (4, 4)
+            assert [c[0] for c in calls] == sorted(c[0] for c in calls)
+
     def test_service_down(self):
         with mock.patch("urllib.request.urlopen", side_effect=ConnectionError("down")):
             try:

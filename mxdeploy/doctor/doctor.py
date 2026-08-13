@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
+import time
 from pathlib import Path
 
 import typer
 from rich.console import Console
+from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.table import Table
 
 from mxdeploy.knowledge.rules import SEVERITY_CRITICAL, SEVERITY_WARNING, diagnose
+from mxdeploy.tips import DOCTOR_TIPS, tip
 
 console = Console()
 
@@ -19,6 +23,56 @@ _SEVERITY_STYLE = {
     SEVERITY_WARNING: "yellow",
     "info": "cyan",
 }
+
+
+def _diagnose_with_progress(text: str) -> list:
+    """分析日志：终端模式显示排障话术进度条，非终端退化为一行提示。"""
+    holder: dict = {"results": None, "error": None}
+
+    def work() -> None:
+        try:
+            holder["results"] = diagnose(text)
+        except Exception as e:  # pragma: no cover
+            holder["error"] = e
+
+    if console.is_terminal:
+        start = time.time()
+        with Progress(
+            SpinnerColumn(),
+            TextColumn("[bold cyan]{task.description}[/]"),
+            console=console,
+            transient=True,
+        ) as progress:
+            task = progress.add_task(tip(DOCTOR_TIPS, 0), total=None)
+            t = threading.Thread(target=work, daemon=True)
+            t.start()
+            while t.is_alive():
+                progress.update(
+                    task,
+                    description=tip(DOCTOR_TIPS, int(time.time() - start) // 2),
+                )
+                time.sleep(0.15)
+        if holder["error"]:
+            raise holder["error"]
+        return holder["results"]
+
+    # 非终端：每 1.5 秒打印一条轮换话术
+    start = time.time()
+    last_print = 0.0
+    idx = 0
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    while t.is_alive():
+        now = time.time()
+        if now - last_print >= 1.5:
+            console.print(f"[cyan]⏳ {tip(DOCTOR_TIPS, idx)}[/]")
+            idx += 1
+            last_print = now
+        time.sleep(0.2)
+    if holder["error"]:
+        raise holder["error"]
+    return holder["results"]
+
 
 
 def run(
@@ -40,7 +94,7 @@ def run(
         console.print("[yellow]! 日志为空[/]")
         return
 
-    results = diagnose(text)
+    results = _diagnose_with_progress(text)
 
     if format == "json":
         console.print(json.dumps(

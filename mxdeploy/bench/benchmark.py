@@ -9,7 +9,7 @@ import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Callable, Optional
 
 
 @dataclass
@@ -255,8 +255,9 @@ def run_benchmark(
     requests: int,
     concurrency: int,
     max_tokens: int,
+    on_progress: Optional[Callable[[int, int], None]] = None,
 ) -> BenchReport:
-    """执行压测。"""
+    """执行压测。on_progress(done, total) 每完成一个请求回调一次。"""
     if model is None:
         # 自动探测已部署模型
         try:
@@ -286,6 +287,8 @@ def run_benchmark(
         ]
         for fut in as_completed(futures):
             report.samples.append(fut.result())
+            if on_progress:
+                on_progress(len(report.samples), requests)
 
     report.gpu_memory_mb = _get_gpu_memory_mb()
     return report

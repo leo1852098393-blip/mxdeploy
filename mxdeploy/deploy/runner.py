@@ -13,6 +13,9 @@ from typing import Optional
 
 from rich.console import Console
 
+from mxdeploy.deploy.downloader import ensure_model_local, is_local_path
+from mxdeploy.tips import DEPLOY_TIPS, DOWNLOAD_TIPS, tip
+
 console = Console()
 
 
@@ -31,6 +34,16 @@ class DeployResult:
 
 class VLLMDeployer:
     """vLLM 服务部署器。"""
+
+    # 日志关键词 → 启动阶段（从日志尾部向前匹配）
+    STAGES = [
+        (("downloading", "fetching", ".cache/huggingface", "huggingface_hub"), "下载模型"),
+        (("Loading safetensors", "Loading model weights", "Starting to load", "loading model"), "加载模型权重"),
+        (("kv cache", "maximum concurrency"), "分配 KV Cache"),
+        (("torch.compile", "compiling"), "编译优化算子"),
+        (("enginecore", "engine core", "init_device", "initializing"), "初始化推理引擎"),
+        (("application startup complete", "uvicorn running", "started server process"), "HTTP 服务启动"),
+    ]
 
     def __init__(
         self,
@@ -53,6 +66,16 @@ class VLLMDeployer:
     def _models_url(self) -> str:
         return f"http://127.0.0.1:{self.port}/v1/models"
 
+    def _port_in_use(self) -> bool:
+        """检测目标端口是否已被其他服务占用。"""
+        import socket
+
+        try:
+            with socket.create_connection(("127.0.0.1", self.port), timeout=1):
+                return True
+        except OSError:
+            return False
+
     def start(self) -> None:
         """后台启动 vLLM 服务。"""
         logf = open(self.logfile, "w")
@@ -65,24 +88,99 @@ class VLLMDeployer:
         )
         console.print(f"[cyan]✓ 服务已启动[/] PID={self.proc.pid}，日志: {self.logfile}")
 
+    def _detect_stage(self) -> str:
+        """从 vLLM 日志尾部解析当前启动阶段，供进度条展示。"""
+        try:
+            with open(self.logfile, "r", errors="replace") as f:
+                lines = f.readlines()
+        except Exception:
+            return "启动中"
+        for line in reversed(lines[-60:]):
+            low = line.lower()
+            for keywords, label in self.STAGES:
+                if any(k in low for k in keywords):
+                    return label
+        return "启动中"
+
     def wait_healthy(self) -> dict:
-        """轮询 /health 直到就绪，返回模型列表信息。"""
+        """轮询 /health 直到就绪。终端环境显示进度条，非终端退化为文字轮询。"""
         deadline = time.time() + self.health_timeout
-        while time.time() < deadline:
-            if self.proc and self.proc.poll() is not None:
-                # 进程提前退出 = 启动失败
-                tail = self._tail_log(30)
-                raise RuntimeError(
-                    f"vLLM 进程异常退出 (rc={self.proc.returncode})\n"
-                    f"日志尾部:\n{tail}"
+        if console.is_terminal:
+            return self._wait_healthy_progress(deadline)
+        return self._wait_healthy_text(deadline)
+
+    def _poll_health(self) -> Optional[dict]:
+        """单次健康检查：进程退出抛 RuntimeError，就绪返回 dict，否则返回 None。"""
+        if self.proc and self.proc.poll() is not None:
+            # 进程提前退出 = 启动失败
+            tail = self._tail_log(30)
+            raise RuntimeError(
+                f"vLLM 进程异常退出 (rc={self.proc.returncode})\n"
+                f"日志尾部:\n{tail}"
+            )
+        try:
+            with urllib.request.urlopen(self._health_url(), timeout=5) as resp:
+                if resp.status == 200:
+                    body = resp.read().decode()
+                    return {"health": body.strip()}
+        except Exception:
+            pass
+        return None
+
+    def _wait_healthy_progress(self, deadline: float) -> dict:
+        """交互终端：rich 进度条 + 阶段 + 部署话术轮换 + 倒计时。"""
+        from rich.progress import (
+            Progress,
+            SpinnerColumn,
+            TextColumn,
+            TimeElapsedColumn,
+        )
+
+        start = time.time()
+        with Progress(
+            SpinnerColumn(),
+            TextColumn("[bold cyan]{task.description}[/]"),
+            TimeElapsedColumn(),
+            console=console,
+            transient=True,
+        ) as progress:
+            task = progress.add_task("启动中", total=None)
+            while time.time() < deadline:
+                remain = max(0, int(deadline - time.time()))
+                idx = int(time.time() - start) // 3
+                progress.update(
+                    task,
+                    description=(
+                        f"{self._detect_stage()}… {tip(DEPLOY_TIPS, idx)}"
+                        f"（剩余 {remain}s）"
+                    ),
                 )
-            try:
-                with urllib.request.urlopen(self._health_url(), timeout=5) as resp:
-                    if resp.status == 200:
-                        body = resp.read().decode()
-                        return {"health": body.strip()}
-            except Exception:
-                pass
+                result = self._poll_health()
+                if result is not None:
+                    return result
+                time.sleep(self.health_interval)
+        tail = self._tail_log(30)
+        raise TimeoutError(
+            f"等待服务就绪超时（{self.health_timeout}s），日志尾部:\n{tail}"
+        )
+
+    def _wait_healthy_text(self, deadline: float) -> dict:
+        """非交互终端：每 10 秒打印一行阶段 + 话术。"""
+        start = time.time()
+        last_print = 0.0
+        while time.time() < deadline:
+            now = time.time()
+            if now - last_print >= 10:
+                remain = max(0, int(deadline - now))
+                idx = int(now - start) // 10
+                console.print(
+                    f"[cyan]⏳ {self._detect_stage()}… {tip(DEPLOY_TIPS, idx)}"
+                    f"（已等待 {int(now - start)}s，剩余 {remain}s）[/]"
+                )
+                last_print = now
+            result = self._poll_health()
+            if result is not None:
+                return result
             time.sleep(self.health_interval)
         tail = self._tail_log(30)
         raise TimeoutError(
@@ -105,6 +203,89 @@ class VLLMDeployer:
             return "".join(lines[-n:])
         except Exception:
             return "(无法读取日志)"
+
+
+def _ensure_model_local_with_progress(model: str) -> str:
+    """HF 模型名自动下载（终端进度条 / 非终端 \r 原地刷新），本地路径原样返回。"""
+    if is_local_path(model):
+        return model
+    console.print(f"[bold cyan]⬇ 模型未在本地，开始下载:[/] {model}")
+
+    def _fmt_mb(n: int) -> str:
+        return f"{n / 1024 / 1024:.0f}MB"
+
+    if console.is_terminal:
+        from rich.progress import (
+            BarColumn,
+            Progress,
+            SpinnerColumn,
+            TextColumn,
+            TimeElapsedColumn,
+        )
+
+        # 布局：spinner + 进度条 + 百分比 + 字节量固定在前，话术放最后（不影响进度条位置）
+        start = time.time()
+        with Progress(
+            SpinnerColumn(),
+            BarColumn(bar_width=24),
+            TextColumn("[bold]{task.fields[pct]}%[/]"),
+            TextColumn("{task.fields[bytes]}"),
+            TextColumn("[cyan]{task.description}[/]"),
+            TimeElapsedColumn(),
+            console=console,
+            transient=True,
+        ) as progress:
+            task = progress.add_task(
+                tip(DOWNLOAD_TIPS, 0), total=100, pct=0, bytes="0MB/0MB"
+            )
+
+            def on_progress(done: int, total: int, files_done: int) -> None:
+                pct = int(done / total * 100) if total else files_done
+                idx = int(time.time() - start) // 2
+                progress.update(
+                    task,
+                    completed=min(pct, 100),
+                    description=tip(DOWNLOAD_TIPS, idx),
+                    pct=pct,
+                    bytes=f"{_fmt_mb(done)}/{_fmt_mb(total)}",
+                )
+
+            return ensure_model_local(model, on_progress=on_progress)
+
+    # 非终端：\r 原地刷新（~0.8s 一次，接近实时），布局固定：% + 进度条 + 字节在前，话术在后
+    import sys as _sys
+
+    start = time.time()
+    bar_width = 22
+    last_render = [0.0]
+
+    def render(done: int, total: int, files_done: int, force: bool = False) -> None:
+        now = time.time()
+        if not force and now - last_render[0] < 0.8:
+            return
+        last_render[0] = now
+        pct = int(done / total * 100) if total else files_done
+        filled = min(bar_width, int(bar_width * pct / 100))
+        bar = "█" * filled + "░" * (bar_width - filled)
+        idx = int(now - start) // 2
+        elapsed = int(now - start)
+        _sys.stdout.write(
+            f"\r⏳ {pct:>3}% {bar} {_fmt_mb(done)}/{_fmt_mb(total)}"
+            f" | {tip(DOWNLOAD_TIPS, idx)}（{elapsed}s）"
+        )
+        _sys.stdout.flush()
+
+    def on_progress(done: int, total: int, files_done: int) -> None:
+        render(done, total, files_done)
+
+    try:
+        local = ensure_model_local(model, on_progress=on_progress)
+        render(1, 1, 1, force=True)  # 最终 100% 定格
+        _sys.stdout.write("\n")
+        return local
+    except Exception:
+        _sys.stdout.write("\r" + " " * 100 + "\r")
+        raise
 
 
 def deploy(
@@ -154,6 +335,10 @@ def deploy(
             console.print("[bold red]✗ 模型精度不被支持，部署中止[/]")
             return DeployResult(success=False, model=model, port=port, message="FP8 模型不受支持")
 
+        # 确保模型在本地：HF 模型名自动下载（带进度条），本地路径直接用
+        model = _ensure_model_local_with_progress(model)
+        config.model = model
+
         # 打印将要执行的命令
         if python_bin is None:
             python_bin = sys.executable
@@ -168,6 +353,14 @@ def deploy(
             )
 
         deployer = VLLMDeployer(cmd=cmd, port=port, health_timeout=timeout)
+        if deployer._port_in_use():
+            console.print(
+                f"[bold red]✗ 端口 {port} 已被占用[/] — 可能已有服务在运行，"
+                f"请先停止旧服务（如 mxdeploy stop 或 kill 对应 vLLM 进程）再部署"
+            )
+            return DeployResult(
+                success=False, model=model, port=port, message=f"端口 {port} 被占用"
+            )
         deployer.start()
         try:
             health = deployer.wait_healthy()
@@ -193,6 +386,13 @@ def deploy(
         models = deployer.fetch_models()
         console.print(f"[bold green]✓ 服务就绪[/] http://127.0.0.1:{port}")
         if models and "error" not in models[0]:
+            served_id = models[0].get("id", "")
+            # 校验就绪服务是否为本次部署的模型（防止端口被旧服务占用时的误判）
+            if served_id and model not in served_id and served_id not in model:
+                console.print(
+                    f"[bold yellow]⚠ 注意:[/] 端口 {port} 上运行的是其他模型 ({served_id})，"
+                    f"不是 {model} — 请确认服务状态（可能端口被旧服务占用）"
+                )
             for m in models:
                 console.print(f"  [cyan]模型:[/] {m.get('id', '?')}")
         else:
