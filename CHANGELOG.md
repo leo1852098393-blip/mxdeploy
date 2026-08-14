@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.3 (2026-08-14) — 知识库 +2 规则（14 条）
+
+- **新规则 MISC-006**：MACA_CLANG_PATH 必须指向含 mxcc 的目录（而非 clangd 文件），vllm_metax 会追加 /mxcc 查找编译器（16G 实例实测：指向文件启动失败，改目录后正常）
+- **新规则 MISC-007**：外部 supervisorctl stop 导致 vllm 服务 STOPPED 不自愈（游离进程启动会被平台监管层周期性 SIGTERM，autorestart 不拉起显式停止的进程；处置：supervisord 托管 + 检测 STOPPED 自动 start）
+- **知识库沉淀管线**：配套 _kb_ingest.py（候选 JSON → 校验去重 → 自动入库 → 自动生成测试），支持 Agent 诊断经验自动沉淀
+- 92 项测试全绿（新增 6 项规则命中用例）
+
 ## 0.2.2 (2026-08-14) — 全命令进度反馈 + 模型自动下载 + init 提速 40×
 
 - **deploy 启动阶段进度条**：服务拉起后实时显示启动阶段（下载模型 → 加载权重 → 分配 KV Cache → 编译 → 初始化引擎 → HTTP 服务）+ 已用时 + 剩余超时倒计时；阶段从 vLLM 日志实时解析

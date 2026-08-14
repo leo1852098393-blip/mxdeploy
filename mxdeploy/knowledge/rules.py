@@ -315,6 +315,32 @@ KNOWLEDGE_BASE: list[KnowledgeEntry] = [
         ),
         evidence="国产算力平台实测：重复部署时旧进程未清理导致端口冲突",
     ),
+    KnowledgeEntry(
+        id="MISC-006",
+        title="MACA_CLANG_PATH 必须指向含 mxcc 的目录而非 clangd 文件",
+        severity=SEVERITY_WARNING,
+        patterns=[
+            r"mxcc.*not found",
+            r"MACA_CLANG_PATH.*clangd",
+            r"compiler.*mxcc",
+        ],
+        diagnosis="vllm_metax 在编译/加载内核时通过 MACA_CLANG_PATH 定位 mxcc 编译器，代码会向该路径追加 /mxcc 查找；若变量指向 clangd 等单个文件或错误目录，编译内核失败导致服务启动崩溃。",
+        fix="export MACA_CLANG_PATH=/opt/maca-3.5.3/mxgpu_llvm/bin（含 mxcc 的目录），并验证 which mxcc 可找到。",
+        evidence="曦云 C500 实例实测（2026-08-13）：指向 clangd 文件时 vllm_metax 启动失败，改为 mxgpu_llvm/bin 后正常。",
+    ),
+    KnowledgeEntry(
+        id="MISC-007",
+        title="外部 supervisorctl stop 导致 vllm 服务 STOPPED 不自愈",
+        severity=SEVERITY_WARNING,
+        patterns=[
+            r"waiting for .* to stop",
+            r"STOPPED.*autorestart",
+            r"supervisorctl stop",
+        ],
+        diagnosis="服务被外部 supervisorctl stop 显式停止后进入 STOPPED 态，supervisord autorestart 不会拉起被显式停止的进程；若 vllm 以游离进程（setsid）方式启动，更会被平台监管层周期性清理（启动后约 10-14 分钟被 SIGTERM）。",
+        fix="将 vllm 注册进 supervisord 托管；检测到 STOPPED 时执行 supervisorctl start 拉起；避免游离进程启动方式。",
+        evidence="曦云 C500 实例实测（2026-08-13/14）：游离启动 vllm 被平台周期清理（6041/5380），supervisord 托管后 STOPPED 态不自动恢复需人工 start。",
+    ),
 ]
 
 
