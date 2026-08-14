@@ -15,7 +15,7 @@
 - **一键部署**：精度检查 → vLLM 配置生成 → 服务拉起 → 健康检查，全程自动化，FP8 等不支持的模型自动拦截；HF 模型自动下载（带实时进度条）
 - **环境体检**：自动检测 mx-smi / torch(+metax) / vLLM(+maca) 适配状态，秒级出报告（读包元数据，不加载 torch）
 - **性能评测**：流式压测吞吐 / 首token延迟 / P95 / TPOT / 显存，输出 table / JSON / Markdown 报告
-- **AI 排障**：内置真实踩坑知识库（12 条规则），喂日志即出根因和修复方案，critical 级别自动失败退出
+- **AI 排障**：内置真实踩坑知识库（14 条规则），喂日志即出根因和修复方案，critical 级别自动失败退出
 - **趣味进度反馈**：init / deploy / bench / doctor 全部带进度条 + 各命令专属颜文字话术轮换（等待不再干等）
 
 ## 安装
@@ -92,6 +92,8 @@ mxdeploy doctor deploy.log
 | MISC-003 | 模型需 trust-remote-code → 加 `--trust-remote-code` |
 | MISC-004 | 量化版缺 chat_template → 从官方仓库补齐 tokenizer |
 | MISC-005 | GPTQ fused 层分片精度检查 bug（compile 模式）→ 加 `--enforce-eager` |
+| MISC-006 | MACA_CLANG_PATH 须指向含 mxcc 的目录（非 clangd 文件） |
+| MISC-007 | 外部 supervisorctl stop 致服务 STOPPED 不自愈 → supervisord 托管 |
 | ... | 更多规则见 `mxdeploy doctor --list` |
 
 ## 兼容性
@@ -107,7 +109,7 @@ mxdeploy doctor deploy.log
 git clone https://github.com/leo1852098393-blip/mxdeploy
 cd mxdeploy
 pip install -e ".[dev]"
-pytest        # 53 tests
+pytest        # 92 tests
 ```
 
 ## License
