@@ -33,7 +33,7 @@ All shards of fused layers to have the same precision.
 
 ## 原报告文件
 
-- [7B FP16](bench_7bfp16.md)
-- [14B-INT4 eager](bench_14b64_eager.md)
-- [GLM-9B FP16](bench_glm64.md)
+- [7B FP16](../bench_results/64G/bench_7bfp16.md)
+- [14B-INT4 eager](../bench_results/64G/bench_14b64_eager.md)
+- [GLM-9B FP16](../bench_results/64G/bench_glm64.md)
 

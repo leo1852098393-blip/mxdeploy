@@ -30,12 +30,12 @@
 
 ## 各模型原始报告
 
-- [Qwen2.5-1.5B-Instruct](bench_15b.md)
-- [DeepSeek-R1-Distill-Qwen-1.5B](bench_ds.md)
-- [Qwen2.5-3B-Instruct](bench_3b.md)（旧版 30 请求数据见 [BENCHMARK_3B_C500_16G.md](BENCHMARK_3B_C500_16G.md)）
-- [Qwen2.5-7B-Instruct-GPTQ-Int8](bench_7b.md)
-- [GLM-4-9B-chat-GPTQ-Int4](bench_glm.md)
-- [Qwen2.5-14B-Instruct-GPTQ-Int4](bench_14b.md)
+- [Qwen2.5-1.5B-Instruct](../bench_results/bench_15b.md)
+- [DeepSeek-R1-Distill-Qwen-1.5B](../bench_results/bench_ds.md)
+- [Qwen2.5-3B-Instruct](../bench_results/bench_3b.md)（旧版 30 请求数据见 [BENCHMARK_3B_C500_16G.md](BENCHMARK_3B_C500_16G.md)）
+- [Qwen2.5-7B-Instruct-GPTQ-Int8](../bench_results/bench_7b.md)
+- [GLM-4-9B-chat-GPTQ-Int4](../bench_results/bench_glm.md)
+- [Qwen2.5-14B-Instruct-GPTQ-Int4](../bench_results/bench_14b.md)
 
 ## 复现
 
