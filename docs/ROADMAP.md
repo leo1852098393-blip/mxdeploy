@@ -3,11 +3,13 @@
 > mxdeploy 的演进路线：从「沐曦专属部署工具」走向「国产 GPU 零接触运维平台」。
 > 里程碑与版本规划会随社区反馈和实测数据动态调整。
 
-## 现状（v0.1.1，2026-08）
+## 现状（v0.4.0，2026-11）
 
-- ✅ init / deploy / bench / doctor 四命令闭环
-- ✅ 沐曦曦云 C500 真实环境验证（Qwen2.5-3B，160.99 tokens/s）
-- ✅ Apache-2.0 开源，GitHub + PyPI 双渠道分发
+- ✅ init / deploy / bench / doctor 四命令闭环 + status / stop / logs 服务生命周期管理
+- ✅ 沐曦曦云 C500 真实环境验证（Qwen2.5-1.5B ~ 14B-INT4，实测矩阵见 docs/）
+- ✅ Apache-2.0 开源，GitHub + PyPI 双渠道分发，CI 与发布流水线打通
+- ✅ 入选「青年开源专项基金种子计划」基础级项目
+- ✅ 机器可读输出标准化（`--format json`，stdout 纯 JSON，进度走 stderr）
 - ⚠️ 局限：仅支持沐曦 + vLLM，单机单卡，知识库靠手工积累
 
 ## 升级方向
@@ -25,7 +27,7 @@
 
 mxdeploy 命令作为 Agent 工具被编排：部署 → 评测 → 排障 → 自动修复的全自动闭环。
 
-- [ ] deploy / bench / doctor 输出标准化（稳定 JSON schema + 退出码语义）
+- [x] deploy / bench / doctor 输出标准化（稳定 JSON + 退出码语义）
 - [ ] 作为 AgentTeams / MCP 工具接入
 - [ ] Manager 编排：异常自动触发 doctor → 自动修复 → 重新部署
 
@@ -50,17 +52,23 @@ mxdeploy 命令作为 Agent 工具被编排：部署 → 评测 → 排障 → �
 
 ## 版本规划
 
-| 版本 | 内容 | 目标时间 |
-|------|------|----------|
-| v0.2.0 | Provider 架构抽象 + Agent 化基础（稳定输出/退出码） | 2026-08 |
-| v0.3.0 | 昇腾 CANN Provider + SGLang 引擎 | 2026-09 |
-| v0.4.0 | doctor RAG 知识库 + 自动修复 | 2026-09/10 |
-| v0.5.0 | 实测矩阵扩展 + 量化支持 | 2026-10 |
-| v1.0.0 | 企业特性（配置驱动 / 巡检告警） | 2026-11+ |
+| 版本 | 内容 | 状态 |
+|------|------|------|
+| v0.2.x | 参数透传、OOM 降级、精度拦截、进度反馈 | ✅ 已发布 |
+| v0.3.x | 知识库扩充至 14 条规则 | ✅ 已发布 |
+| v0.4.0 | 工程化与社区基建：服务生命周期管理、JSON 输出契约、打包兼容、CI 与发布流水线 | ✅ 当前版本 |
+| v0.5.0 | Provider 架构抽象（沐曦首个 Provider）+ 昇腾 CANN 适配 | 规划中 |
+| v0.6.0 | doctor 自动修复 + YAML 配置驱动部署 | 规划中 |
+| v1.0.0 | SGLang 引擎、多卡 TP/PP、定时巡检告警 | 规划中 |
 
 ## 参与
 
 欢迎任何形式的贡献：Provider 适配、知识库规则、实测数据、文档。
 
 - 提 Issue / PR：[GitHub](https://github.com/leo1852098393-blip/mxdeploy)
+- 贡献指南：[CONTRIBUTING.md](https://github.com/leo1852098393-blip/mxdeploy/blob/master/CONTRIBUTING.md)
 - 讨论方向：在 Issue 中带 `[roadmap]` 标签
+
+> **知识库规则贡献**：最欢迎的贡献形式。每条规则须来自真实国产 GPU 环境日志，
+> 需填写 `evidence` 字段说明实测来源，并配套 `tests/test_kb_<规则ID>.py` 用例。
+> 详见 [CONTRIBUTING.md](https://github.com/leo1852098393-blip/mxdeploy/blob/master/CONTRIBUTING.md)。

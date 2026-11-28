@@ -17,6 +17,8 @@ from mxdeploy.knowledge.rules import SEVERITY_CRITICAL, SEVERITY_WARNING, diagno
 from mxdeploy.tips import DOCTOR_TIPS, tip
 
 console = Console()
+# 进度提示走 stderr，保证 --format json 时 stdout 只有纯 JSON
+err_console = Console(stderr=True)
 
 _SEVERITY_STYLE = {
     SEVERITY_CRITICAL: "red",
@@ -65,7 +67,7 @@ def _diagnose_with_progress(text: str) -> list:
     while t.is_alive():
         now = time.time()
         if now - last_print >= 1.5:
-            console.print(f"[cyan]⏳ {tip(DOCTOR_TIPS, idx)}[/]")
+            err_console.print(f"[cyan]⏳ {tip(DOCTOR_TIPS, idx)}[/]")
             idx += 1
             last_print = now
         time.sleep(0.2)
@@ -75,11 +77,51 @@ def _diagnose_with_progress(text: str) -> list:
 
 
 
+def _render_rule_list(format: str) -> None:
+    """列出知识库全部规则。"""
+    from mxdeploy.knowledge.rules import KNOWLEDGE_BASE
+
+    if format == "json":
+        from mxdeploy.output import print_json
+
+        print_json(
+            [
+                {
+                    "id": e.id,
+                    "title": e.title,
+                    "severity": e.severity,
+                    "diagnosis": e.diagnosis,
+                    "fix": e.fix,
+                }
+                for e in KNOWLEDGE_BASE
+            ]
+        )
+        return
+
+    table = Table(title=f"mxdeploy 排障知识库（{len(KNOWLEDGE_BASE)} 条规则）")
+    table.add_column("规则 ID", style="cyan", no_wrap=True)
+    table.add_column("级别", no_wrap=True)
+    table.add_column("问题", style="bold")
+    table.add_column("修复方案")
+
+    for e in KNOWLEDGE_BASE:
+        style = _SEVERITY_STYLE.get(e.severity, "white")
+        fix_first = (e.fix or "-").splitlines()[0] if e.fix else "-"
+        table.add_row(e.id, f"[{style}]{e.severity}[/]", e.title, fix_first)
+
+    console.print(table)
+
+
 def run(
     logfile: str = typer.Argument(None, help="日志文件路径；不填则从 stdin 读取"),
     format: str = typer.Option("table", "--format", help="输出格式: table / json"),
+    list_rules: bool = typer.Option(False, "--list", help="列出知识库全部规则后退出"),
 ) -> None:
     """AI 排障：分析部署/运行日志，基于知识库定位根因并给出修复建议。"""
+    if list_rules:
+        _render_rule_list(format)
+        return
+
     # 读取日志
     if logfile:
         path = Path(logfile)
@@ -97,9 +139,9 @@ def run(
     results = _diagnose_with_progress(text)
 
     if format == "json":
-        console.print(json.dumps(
-            [r.to_dict() for r in results], ensure_ascii=False, indent=2
-        ))
+        from mxdeploy.output import print_json
+
+        print_json([r.to_dict() for r in results])
         return
 
     if not results:

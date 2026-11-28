@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.0 (2026-11-28) — 工程化与社区基建（入选青年开源专项基金种子计划基础级）
+
+- **入选青年开源专项基金种子计划基础级项目**：本版本面向开源社区评审口径（技术价值 / 项目可行性 / 开源影响力 / 社区潜力 / 生态贡献）做系统性升级
+- **服务生命周期管理**：新增 `mxdeploy status` / `stop` / `logs` 三个命令，部署状态自动持久化到 `~/.mxdeploy/state.json`（按端口索引，进程退出自动清理陈旧记录）
+- **doctor --list**：新增 `--list` 选项，列出知识库全部规则（此前 README 已提及但未实现），支持 `--format json`
+- **修复 --format json 输出被破坏**：rich 的 Console.print 会按终端宽度对文本换行，导致 JSON 结构损坏（CI / 脚本解析直接失败）。新增 `mxdeploy/output.py`，所有 JSON 输出绕开 rich 渲染
+- **进度提示改走 stderr**：init / bench / doctor 的进度话术不再污染 stdout，`--format json` 时 stdout 只有纯 JSON
+- **修复 Windows 进程探测致命缺陷**：Windows 上 `os.kill(pid, 0)` 会直接 TerminateProcess 目标进程（并非 POSIX 的探测语义），改为 ctypes 读取退出码，不再误杀被检查的进程
+- **打包兼容旧版 setuptools**：新增 `setup.cfg` + `setup.py`。部分国产算力镜像 pip 关闭 build isolation，使用系统自带 setuptools（< 61）时，PEP 621 `[project]` 不被识别，会构建出 `UNKNOWN-0.0.0` 空 wheel；现两条路径均可正确安装
+- **修复 pytest 无法收集测试**：pyproject.toml 增加 `pythonpath = ["."]`，源码树可直接 `pytest`，无需先 pip install
+- **CI 与发布流水线**：新增 GitHub Actions（Python 3.10-3.13 测试矩阵、ruff lint、`python -m build` + 安装冒烟校验），tag 触发 Trusted Publishing 发布 PyPI 并自动创建 GitHub Release
+- **社区基建**：新增 CONTRIBUTING.md（含知识库规则贡献流程）、CODE_OF_CONDUCT.md、SECURITY.md、issue/PR 模板、dependabot 配置
+- **README 重写**：补充入选信息、问题场景、命令总览、项目结构、可复现安装说明
+- **版本号单一来源**：pyproject.toml / setup.cfg / `mxdeploy.__version__` 三处一致，由 tests/test_packaging.py 保证
+- 124 项测试全绿（新增 32 项：服务状态、CLI 契约、打包元数据一致性）
+
 ## 0.2.3 (2026-08-14) — 知识库 +2 规则（14 条）
 
 - **新规则 MISC-006**：MACA_CLANG_PATH 必须指向含 mxcc 的目录（而非 clangd 文件），vllm_metax 会追加 /mxcc 查找编译器（16G 实例实测：指向文件启动失败，改目录后正常）

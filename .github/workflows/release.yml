@@ -1,0 +1,76 @@
+# ============================================================================
+# 发布流程说明（发布前请务必确认以下配置）
+#
+# 1. PyPI 发布采用 Trusted Publishing（OIDC 联合信任），不使用长期 API Token：
+#    - 需在 PyPI 项目 https://pypi.org/manage/project/mxdeploy/manage/settings/
+#      的 "Publishing" 中添加 Trusted Publisher：
+#        - Owner:      leo1852098393-blip
+#        - Repository: mxdeploy
+#        - Workflow:   release.yml
+#        - Environment: pypi
+#    - 该 Environment 需在仓库 Settings → Environments 中创建，并添加
+#      "只有主分支/标签可发布" 等保护规则（可选但推荐）。
+#    - 未配置 Trusted Publisher 时，本流程会在发布步骤失败，且不会泄漏任何凭据。
+#
+# 2. 标签格式固定为 vX.Y.Z，且必须与 pyproject.toml 中 [project] version 保持一致，
+#    例如：pyproject.toml 为 0.3.0 时，推送标签 v0.3.0。
+#    标签命名不一致会导致 PyPI 版本号与标签号错位，请发布前核对。
+#
+# 3. 发布流程：构建 sdist + wheel → 发布到 PyPI → 创建 GitHub Release（自动生成 Release Notes）。
+# ============================================================================
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "手动发布时使用的版本标签（形如 vX.Y.Z），留空则使用当前 ref 名"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: 发布到 PyPI 并创建 GitHub Release
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      # OIDC 联合信任发布所需的令牌权限
+      id-token: write
+      # 创建 GitHub Release 所需的写权限
+      contents: write
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: 升级 pip 并安装 build
+        run: python -m pip install --upgrade pip build
+
+      - name: 构建 sdist 与 wheel
+        run: python -m build
+
+      # Trusted Publishing / OIDC：不使用任何长期 API Token
+      - name: 发布到 PyPI（Trusted Publishing）
+        uses: pypa/gh-action-pypi-publish@release/v1
+
+      - name: 解析发布版本号
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.tag != '' }}
+        run: echo "GITHUB_REF_NAME=${{ inputs.tag }}" >> "$GITHUB_ENV"
+
+      - name: 创建 GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --generate-notes --title "$GITHUB_REF_NAME"

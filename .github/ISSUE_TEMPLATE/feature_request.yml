@@ -1,0 +1,73 @@
+name: 功能建议
+description: 为 mxdeploy 提出新功能或改进建议（部署 / 评测 / 排障 / 环境体检 / 文档）
+title: "[建议]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢你提出建议！
+
+        mxdeploy 的核心目标是让国产 GPU（曦云 C500 / MXMACA）上的模型
+        **部署、评测、排障**变得更省心，因此与国产算力环境直接相关的建议优先级最高。
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 涉及领域
+      options:
+        - 部署
+        - 评测
+        - 排障
+        - 环境体检
+        - 文档
+        - 其他
+    validations:
+      required: true
+
+  - type: input
+    id: feature_title
+    attributes:
+      label: 功能标题
+      description: "一句话概括这个功能，例如：支持 Qwen3 的 --max-model-len 参数"
+      placeholder: "支持 GLM-4 系列的 tokenizer 覆盖"
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 问题描述
+      description: "你当前遇到的痛点是什么？在什么场景下暴露出来的？"
+      placeholder: |
+        在国产算力平台部署 GLM-4-9B-GPTQ-Int4 时，
+        默认参数下会因为 ChatTemplate 解析失败而启动不了，每次都要手工改配置。
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: 期望的解决方案
+      description: "你希望 mxdeploy 如何解决这个问题？期望的命令行参数或输出形式是什么？"
+      placeholder: |
+        希望 mxdeploy deploy 能自动检测 ChatTemplateResolutionError 并给出可执行建议。
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 考虑过的替代方案
+      description: "有没有尝试过其它做法？为什么它们不够好？"
+    validations:
+      required: false
+
+  - type: input
+    id: models
+    attributes:
+      label: 相关模型 / 使用场景
+      description: "例如 Qwen2.5-7B、GLM-4-9B-GPTQ-Int4；或 16G vGPU 单卡部署场景"
+      placeholder: "Qwen2.5-14B-GPTQ-Int4，16G vGPU"
+    validations:
+      required: false

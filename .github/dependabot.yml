@@ -1,0 +1,34 @@
+version: 2
+
+updates:
+  # Python 运行时依赖（typer / rich / PyYAML / huggingface_hub / tqdm 等）
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Asia/Shanghai"
+    open-pull-requests-limit: 5
+    labels: ["dependencies"]
+    # 注意：国产算力环境（曦云 C500 / MXMACA）使用的 torch / vllm 为厂商适配版本，
+    # 版本号与上游 PyPI 并不一致，自动升级会直接破坏现网部署，
+    # 因此这里显式忽略 torch 与 vllm 的自动升级请求。
+    ignore:
+      - dependency-name: "torch"
+      - dependency-name: "vllm"
+
+  # GitHub Actions 版本更新
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Asia/Shanghai"
+    open-pull-requests-limit: 5
+    labels: ["dependencies", "ci"]
+    # 同样出于兼容性考虑，忽略对 torch / vllm 间接引用的升级
+    ignore:
+      - dependency-name: "torch"
+      - dependency-name: "vllm"

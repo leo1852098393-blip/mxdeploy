@@ -1,0 +1,104 @@
+name: 缺陷报告
+description: 报告 mxdeploy 在国产 GPU（曦云 C500 / MXMACA）环境中的缺陷
+title: "[缺陷]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢你反馈 mxdeploy 的问题！
+
+        提交前请注意：
+
+        1. 先在仓库中搜索是否已有相同问题，避免重复提交。
+        2. 日志里请**删除**涉及内网地址、账号、密钥、模型私有路径等敏感信息。
+        3. 可以先用 `mxdeploy doctor <日志文件路径>` 让 mxdeploy 对日志做一次自动排障，
+           并把 `mxdeploy doctor` 的输出一起贴上来，可以显著加快定位速度。
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 运行环境
+      options:
+        - 国产算力平台
+        - 自行部署的国产 GPU 服务器
+        - Linux 裸机
+        - Windows
+        - macOS
+        - 其他
+    validations:
+      required: true
+
+  - type: dropdown
+    id: gpu_category
+    attributes:
+      label: GPU 型号
+      options:
+        - 曦云 C500
+        - 其他国产 GPU
+        - NVIDIA
+        - 不确定
+    validations:
+      required: true
+
+  - type: input
+    id: mxdeploy_version
+    attributes:
+      label: mxdeploy 版本
+      description: "执行 `mxdeploy version` 的输出，例如 v0.2.3；如为源码运行请注明"
+      placeholder: "v0.2.3"
+    validations:
+      required: true
+
+  - type: input
+    id: python_version
+    attributes:
+      label: Python 版本
+      description: "执行 `python --version` 的输出"
+      placeholder: "3.10.12"
+    validations:
+      required: true
+
+  - type: input
+    id: gpu_model
+    attributes:
+      label: GPU 型号（具体型号与规格）
+      description: "例如 C500 16G vGPU × 2、C500 64G 整卡 × 1；不确定可填写 GPU 型号"
+      placeholder: "曦云 C500 16G vGPU × 2"
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 完整报错日志
+      description: |
+        请粘贴**完整**报错日志（含 Traceback），不要只贴最后一行。
+        建议把日志写入文件后执行 `mxdeploy doctor <日志文件路径>`，并把诊断输出贴在这里。
+      placeholder: |
+        Traceback (most recent call last):
+          ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤
+      description: "触发该问题的最小步骤，例如执行的命令、参数顺序、模型名称"
+      placeholder: |
+        1. mxdeploy deploy --model qwen2.5-7b --precision fp16
+        2. 等待模型加载完成
+        3. 出现如下报错
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已搜索过现有 Issue，确认该问题尚未被报告
+          required: true
+        - label: 我已阅读贡献指南，并尽可能在提交前移除日志中的敏感信息
+          required: false

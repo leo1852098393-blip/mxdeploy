@@ -15,6 +15,7 @@ from mxdeploy.envcheck import envcheck
 from mxdeploy.deploy import deploy
 from mxdeploy.bench import bench
 from mxdeploy.doctor import doctor
+from mxdeploy.service import logs, status, stop
 
 app = typer.Typer(
     name="mxdeploy",
@@ -28,18 +29,17 @@ app.command(name="init")(envcheck.run)
 app.command(name="deploy")(deploy.run)
 app.command(name="bench")(bench.run)
 app.command(name="doctor")(doctor.run)
+app.command(name="status")(status)
+app.command(name="stop")(stop)
+app.command(name="logs")(logs)
 
 
 @app.command("version")
 def version() -> None:
     """显示版本信息。"""
-    from importlib.metadata import version as pkg_version
+    from mxdeploy import __version__
 
-    try:
-        v = pkg_version("mxdeploy")
-    except Exception:
-        v = "0.1.0 (dev)"
-    console.print(f"[bold cyan]mxdeploy[/] v{v} — 国产 GPU 一键部署助手")
+    console.print(f"[bold cyan]mxdeploy[/] v{__version__} — 国产 GPU 一键部署助手")
 
 
 if __name__ == "__main__":

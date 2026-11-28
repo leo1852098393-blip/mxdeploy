@@ -22,6 +22,8 @@ from mxdeploy.bench.benchmark import run_benchmark
 from mxdeploy.tips import BENCH_TIPS, tip
 
 console = Console()
+# 进度提示走 stderr，保证 --format json 时 stdout 只有纯 JSON
+err_console = Console(stderr=True)
 
 
 def _bench_with_progress(
@@ -72,7 +74,7 @@ def _bench_with_text(
     def on_progress(done: int, total: int) -> None:
         now = time.time()
         if now - state["last"] >= 10 or done >= total:
-            console.print(
+            err_console.print(
                 f"[cyan]⏳ {tip(BENCH_TIPS, int(now - start) // 10)}（{done}/{total}，已用 {int(now - start)}s）[/]"
             )
             state["last"] = now
@@ -120,7 +122,9 @@ def run(
         raise typer.Exit(1)
 
     if format == "json":
-        console.print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+        from mxdeploy.output import print_json
+
+        print_json(report.to_dict())
     elif format == "markdown":
         console.print(report.to_markdown())
     else:

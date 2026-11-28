@@ -4,10 +4,12 @@ __pycache__/
 .eggs/
 build/
 dist/
+dist*/
 .pytest_cache/
 .coverage
 htmlcov/
 .venv/
+.venv_*/
 venv/
 .env
 *.log

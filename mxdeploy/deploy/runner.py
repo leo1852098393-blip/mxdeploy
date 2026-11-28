@@ -14,6 +14,7 @@ from typing import Optional
 from rich.console import Console
 
 from mxdeploy.deploy.downloader import ensure_model_local, is_local_path
+from mxdeploy.deploy.state import ServiceRecord, record_service
 from mxdeploy.tips import DEPLOY_TIPS, DOWNLOAD_TIPS, tip
 
 console = Console()
@@ -397,6 +398,22 @@ def deploy(
                 console.print(f"  [cyan]模型:[/] {m.get('id', '?')}")
         else:
             console.print(f"  [yellow]模型列表:[/] {models}")
+
+        # 记录服务状态，供 mxdeploy status / stop / logs 使用
+        try:
+            record_service(
+                ServiceRecord(
+                    model=model,
+                    port=port,
+                    pid=deployer.proc.pid if deployer.proc else None,
+                    logfile=deployer.logfile,
+                    started_at=time.time(),
+                    command=list(cmd),
+                )
+            )
+        except Exception:
+            # 状态记录失败不应影响部署结果
+            pass
 
         return DeployResult(
             success=True,

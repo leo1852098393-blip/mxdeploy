@@ -1,0 +1,22 @@
+# Issue 模板说明：
+#   - 缺陷报告请使用「缺陷报告」表单，尽量附带 `mxdeploy doctor <日志文件>` 的输出；
+#   - 功能建议请使用「功能建议」表单；
+#   - 空白 Issue 仍然开放，便于快速讨论，但结构化表单能显著加快维护者的响应速度。
+blank_issues_enabled: true
+
+contact_links:
+  - name: 缺陷反馈
+    url: https://github.com/leo1852098393-blip/mxdeploy/issues/new?template=bug_report.yml
+    about: 报告 mxdeploy 在国产 GPU 环境中的问题，请附上完整报错日志与复现步骤。
+
+  - name: 功能建议
+    url: https://github.com/leo1852098393-blip/mxdeploy/issues/new?template=feature_request.yml
+    about: 提出新功能或改进建议，例如新的部署参数、评测指标、排障规则。
+
+  - name: 使用问题与讨论
+    url: https://github.com/leo1852098393-blip/mxdeploy/issues
+    about: 不确定该报缺陷还是提建议时，可先在这里提问，或在 Issue 中 @ 维护者。
+
+  - name: 安全漏洞报告
+    url: https://github.com/leo1852098393-blip/mxdeploy/blob/master/SECURITY.md
+    about: 发现安全问题时请不要公开提 Issue，请按 SECURITY.md 的流程私下报告。

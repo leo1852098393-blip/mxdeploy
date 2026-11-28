@@ -3,20 +3,37 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/leo1852098393-blip/mxdeploy/blob/master/LICENSE)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
 [![PyPI](https://img.shields.io/pypi/v/mxdeploy?color=%2334D058&label=pypi%20package)](https://pypi.org/project/mxdeploy/)
+[![CI](https://github.com/leo1852098393-blip/mxdeploy/actions/workflows/ci.yml/badge.svg)](https://github.com/leo1852098393-blip/mxdeploy/actions/workflows/ci.yml)
 [![Platform](https://img.shields.io/badge/platform-Linux-blue)]()
 
 > 国产 GPU（MetaX 曦云 C500 / MXMACA 生态）一键部署 + 评测 + AI 排障 CLI。
 > 一条命令把模型跑起来，出 benchmark 报告，报错自动诊断。
 
+本项目入选**「青年开源专项基金种子计划」基础级项目**（由 CCF 开源发展技术委员会、木兰开源社区、沐曦股份等联合发起）。
+
 📖 **新手教程**：[docs/TUTORIAL.md](https://github.com/leo1852098393-blip/mxdeploy/blob/master/docs/TUTORIAL.md) — 从安装到实战，10 分钟上手。
+
+## 它解决什么问题
+
+在国产 GPU 上部署一个开源模型，常见的卡点不是「模型跑不起来」，而是：
+
+- **环境没配好**：非交互 SSH 缺少 `MACA_PATH`，vLLM 直接 import 崩溃（ENV-001）
+- **装错依赖**：一句 `pip install torch` 覆盖官方适配版，GPU 彻底不可用（DEP-001）
+- **下载连不上**：国内直连 huggingface.co 超时（NET-001）
+- **显存踩坑**：FP8 不被支持、KV cache 不够、compile 阶段 OOM（PREC-001 / MEM-001~003）
+- **服务收不住**：部署完没有停止/查看手段，只能手工 kill
+
+mxdeploy 把这些真实踩坑沉淀成**可执行的一键流程与知识库**，而不是停在「建议你去看看文档」。
 
 ## Features
 
-- **一键部署**：精度检查 → vLLM 配置生成 → 服务拉起 → 健康检查，全程自动化，FP8 等不支持的模型自动拦截；HF 模型自动下载（带实时进度条）
-- **环境体检**：自动检测 mx-smi / torch(+metax) / vLLM(+maca) 适配状态，秒级出报告（读包元数据，不加载 torch）
-- **性能评测**：流式压测吞吐 / 首token延迟 / P95 / TPOT / 显存，输出 table / JSON / Markdown 报告
-- **AI 排障**：内置真实踩坑知识库（14 条规则），喂日志即出根因和修复方案，critical 级别自动失败退出
-- **趣味进度反馈**：init / deploy / bench / doctor 全部带进度条 + 各命令专属颜文字话术轮换（等待不再干等）
+- **一键部署**：精度检查 → vLLM 配置生成 → 服务拉起 → 健康检查，全程自动化；FP8 等不支持的模型提前拦截；HF 模型自动下载（带实时进度条）
+- **环境体检**：秒级检测 mx-smi / torch(+metax) / vLLM(+maca) 适配状态（读包元数据，不加载 torch，15s → 0.38s）
+- **服务生命周期**：`status` 查看运行状态、`stop` 优雅停止、`logs` 跟踪日志，部署状态自动持久化
+- **性能评测**：流式压测吞吐 / 首 token 延迟 / P95 / TPOT / 显存，输出 table / JSON / Markdown 报告
+- **AI 排障**：内置 14 条真实踩坑规则，喂日志即出根因和修复方案，critical 级别自动失败退出
+- **机器可读输出**：所有命令支持 `--format json`，进度提示走 stderr，stdout 只有纯 JSON，便于接入 CI
+- **趣味进度反馈**：init / deploy / bench / doctor 全部带进度条 + 各命令专属颜文字话术轮换
 
 ## 安装
 
@@ -25,6 +42,10 @@ pip install mxdeploy
 ```
 
 要求 Python 3.10+，目标平台为 Linux（模力方舟曦云 C500 实测环境）。
+
+> **旧环境提示**：部分国产算力镜像的 pip 关闭了 build isolation（`no-build-isolation=true`），
+> 会使用系统自带的旧版 setuptools（< 61），此时 pip 的 PEP 621 元数据不被识别。
+> 本项目已提供 `setup.cfg` 兼容路径，并可用 `pip install --no-build-isolation` 正常安装。
 
 ## 快速开始
 
@@ -35,11 +56,18 @@ mxdeploy init
 # 2. 一键部署模型（HF 模型自动下载 + 进度条）
 mxdeploy deploy Qwen/Qwen2.5-3B-Instruct
 
-# 3. 性能测试，出报告（自动探测已部署模型）
+# 3. 查看服务状态
+mxdeploy status
+
+# 4. 性能测试，出报告（自动探测已部署模型）
 mxdeploy bench
 
-# 4. AI 排障 —— 把报错日志喂给它
+# 5. AI 排障 —— 把报错日志喂给它
 mxdeploy doctor deploy.log
+
+# 6. 查看日志 / 停止服务
+mxdeploy logs --port 8000
+mxdeploy stop --port 8000
 ```
 
 ## 命令一览
@@ -47,9 +75,13 @@ mxdeploy doctor deploy.log
 | 命令 | 功能 |
 |------|------|
 | `mxdeploy init` | 环境体检：mx-smi / torch / vLLM / 系统信息（秒级） |
-| `mxdeploy deploy <model>` | 一键部署：模型下载（可选）→ 精度检查 → 配置生成 → 服务拉起 → 健康检查 |
+| `mxdeploy deploy <model>` | 一键部署：模型下载 → 精度检查 → 配置生成 → 服务拉起 → 健康检查 |
 | `mxdeploy bench` | 性能测试：吞吐 / TTFT / P95 / TPOT / 显存（自动探测模型） |
 | `mxdeploy doctor <log>` | AI 排障：规则引擎命中根因 + 修复方案 |
+| `mxdeploy doctor --list` | 列出知识库全部规则（含级别与修复方案） |
+| `mxdeploy status` | 查看本机由 mxdeploy 拉起的服务状态 |
+| `mxdeploy stop` | 停止服务（支持 `--port` / `--model` / `--all`） |
+| `mxdeploy logs` | 查看部署服务日志（支持 `--follow` 跟踪） |
 | `mxdeploy version` | 版本信息 |
 
 ## 实测数据（模力方舟曦云 C500 16G vGPU，统一：并发8/请求50/max_tokens 256/util 0.8）
@@ -89,12 +121,30 @@ mxdeploy doctor deploy.log
 | MEM-001 | 显存不足 → 给出量化/换卡建议 |
 | MEM-002 | util 0.9 + torch.compile autotune OOM → 降 0.8 |
 | MEM-003 | KV cache 不足 → 降 max-model-len（实测 14B-INT4 8192→4096） |
+| MISC-001 | 新模型架构未适配 → 提示等待软件栈更新或换模型 |
+| MISC-002 | vLLM 端口占用 → 提示清理旧进程或换端口 |
 | MISC-003 | 模型需 trust-remote-code → 加 `--trust-remote-code` |
 | MISC-004 | 量化版缺 chat_template → 从官方仓库补齐 tokenizer |
 | MISC-005 | GPTQ fused 层分片精度检查 bug（compile 模式）→ 加 `--enforce-eager` |
 | MISC-006 | MACA_CLANG_PATH 须指向含 mxcc 的目录（非 clangd 文件） |
 | MISC-007 | 外部 supervisorctl stop 致服务 STOPPED 不自愈 → supervisord 托管 |
 | ... | 更多规则见 `mxdeploy doctor --list` |
+
+## 项目结构
+
+```
+mxdeploy/
+├── cli.py              # 命令入口（init/deploy/bench/doctor/status/stop/logs）
+├── output.py           # 机器可读输出（JSON 绕开 rich 渲染，保证 stdout 纯净）
+├── service.py          # 服务生命周期管理（status/stop/logs）
+├── tips.py             # 各命令专属颜文字话术池
+├── envcheck/           # 环境体检：mx-smi / torch / vLLM / 系统信息
+├── deploy/             # 部署：精度检查、配置生成、模型下载、服务拉起
+│   └── state.py        # 部署状态持久化（~/.mxdeploy/state.json）
+├── bench/              # 压测：吞吐 / TTFT / P95 / TPOT / 显存
+├── doctor/             # 排障：规则匹配 + 修复建议
+└── knowledge/          # 排障知识库（14 条规则，均来自真实环境实测）
+```
 
 ## 兼容性
 
@@ -109,8 +159,11 @@ mxdeploy doctor deploy.log
 git clone https://github.com/leo1852098393-blip/mxdeploy
 cd mxdeploy
 pip install -e ".[dev]"
-pytest        # 92 tests
+pytest        # 124 tests
 ```
+
+贡献指南见 [CONTRIBUTING.md](CONTRIBUTING.md)，行为准则见 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)，
+安全问题上报见 [SECURITY.md](SECURITY.md)。路线图见 [docs/ROADMAP.md](docs/ROADMAP.md)。
 
 ## License
 

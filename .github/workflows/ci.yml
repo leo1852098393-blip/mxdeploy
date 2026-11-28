@@ -1,0 +1,97 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+# 只需要读取仓库内容，不授予任何写权限
+permissions:
+  contents: read
+
+# 同一个分支上的新提交会取消仍在排队/运行中的旧任务，避免重复消耗算力
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: 测试 (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      # 单个版本失败不影响其它版本继续跑，便于一次性看清问题面
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: 升级 pip
+        run: python -m pip install --upgrade pip
+
+      - name: 安装项目与开发依赖
+        run: pip install -e ".[dev]"
+
+      - name: 运行测试
+        run: pytest -q
+
+  lint:
+    name: 代码风格检查 (ruff · 非阻塞)
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: 安装 ruff
+        run: pip install ruff
+
+      # 说明：仓库目前尚未加入 ruff 配置（pyproject.toml 中没有 [tool.ruff] 段），
+      # 历史代码存在少量格式告警。此处刻意设置 continue-on-error: true，
+      # 让 lint 只做提示、不阻断 PR / 合并；待规则收敛并固化配置后再改为强制阻断。
+      - name: ruff check（暂不阻断）
+        continue-on-error: true
+        run: ruff check .
+
+      - name: ruff format --check（暂不阻断）
+        continue-on-error: true
+        run: ruff format --check .
+
+  build:
+    name: 构建产物并验证可安装
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: 升级 pip 并安装 build
+        run: python -m pip install --upgrade pip build
+
+      - name: 构建 sdist 与 wheel
+        run: python -m build
+
+      # 构建产物必须能被安装并真正跑起来，避免出现"wheel 能构建但没有元数据/入口点"这类问题
+      - name: 安装 wheel 并校验 CLI 可用
+        run: |
+          pip install dist/*.whl
+          mxdeploy version

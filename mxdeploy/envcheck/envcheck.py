@@ -16,6 +16,8 @@ from mxdeploy.envcheck.detector import STATUS_ERROR, STATUS_WARN, EnvReport, run
 from mxdeploy.tips import INIT_TIPS, tip
 
 console = Console()
+# 进度提示走 stderr，保证 --format json 时 stdout 只有纯 JSON
+err_console = Console(stderr=True)
 
 _STATUS_STYLE = {
     "ok": "green",
@@ -55,7 +57,7 @@ def _run_with_progress() -> EnvReport:
             raise holder["error"]
         return holder["report"]
 
-    # 非终端：每 1.5 秒打印一条轮换话术（检测过程短暂，最多轮换几条）
+    # 非终端：每 1.5 秒打印一条轮换话术
     start = time.time()
     last_print = 0.0
     idx = 0
@@ -64,7 +66,7 @@ def _run_with_progress() -> EnvReport:
     while t.is_alive():
         now = time.time()
         if now - last_print >= 1.5:
-            console.print(f"[cyan]⏳ {tip(INIT_TIPS, idx)}[/]")
+            err_console.print(f"[cyan]⏳ {tip(INIT_TIPS, idx)}[/]")
             idx += 1
             last_print = now
         time.sleep(0.2)
@@ -81,7 +83,9 @@ def run(
     report = _run_with_progress()
 
     if format == "json":
-        console.print(json.dumps(report.summary(), ensure_ascii=False, indent=2))
+        from mxdeploy.output import print_json
+
+        print_json(report.summary())
     else:
         _render_table(report)
 
