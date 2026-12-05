@@ -97,6 +97,8 @@ mxdeploy stop --port 8000
 
 完整矩阵报告见 [docs/BENCHMARK_MATRIX_C500_16G.md](https://github.com/leo1852098393-blip/mxdeploy/blob/master/docs/BENCHMARK_MATRIX_C500_16G.md)。
 
+> ⚠️ **指标口径**：表中「吞吐」为**单路（per-stream）吞吐**，按「总生成量 ÷ 各请求耗时之和」计算，并发 8 时约等于单路生成速度（可用 `1000 / TPOT` 交叉验证，如 1.5B 的 1000/4.77 ≈ 209.6 ≈ 204.75），**不是服务端聚合吞吐**。「tokens」统计的是流式返回的**字符数**（`len(delta)`），压测 prompt 为中文，与真实 token 数存在偏差。跨语言对比请注意。详见 [docs/TUTORIAL.md](https://github.com/leo1852098393-blip/mxdeploy/blob/master/docs/TUTORIAL.md) 第 6 节。
+
 ### 64G 整卡（模力方舟曦云 C500 64G，PyTorch 可见 63.59 GiB，同参数）
 
 | 模型 | 精度 | 模式 | 吞吐 (t/s) | TTFT (ms) | TPOT (ms) | 成功率 |
@@ -159,7 +161,7 @@ mxdeploy/
 git clone https://github.com/leo1852098393-blip/mxdeploy
 cd mxdeploy
 pip install -e ".[dev]"
-pytest        # 138 tests
+pytest        # 148 tests
 ```
 
 贡献指南见 [CONTRIBUTING.md](CONTRIBUTING.md)，行为准则见 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)，

@@ -251,3 +251,34 @@ class TestJsonOutput:
             "health": None,
             "message": "ok",
         }
+
+
+class TestDoctorExitCode:
+    """doctor 的退出码语义：命中 critical 必须非零，JSON 模式也不例外。"""
+
+    def test_json_critical_exits_nonzero(self, tmp_path):
+        log = tmp_path / "deploy.log"
+        log.write_text(
+            "TypeError: expected str, bytes or os.PathLike object, not NoneType\n",
+            encoding="utf-8",
+        )
+        result = runner.invoke(app, ["doctor", str(log), "--format", "json"])
+        assert result.exit_code == 1
+        payload = json.loads(result.stdout)
+        assert any(r["id"] == "ENV-001" for r in payload)
+
+    def test_json_no_match_exits_zero(self, tmp_path):
+        log = tmp_path / "clean.log"
+        log.write_text("INFO: application startup complete\n", encoding="utf-8")
+        result = runner.invoke(app, ["doctor", str(log), "--format", "json"])
+        assert result.exit_code == 0
+        assert json.loads(result.stdout) == []
+
+    def test_table_critical_exits_nonzero(self, tmp_path):
+        log = tmp_path / "deploy.log"
+        log.write_text(
+            "TypeError: expected str, bytes or os.PathLike object, not NoneType\n",
+            encoding="utf-8",
+        )
+        result = runner.invoke(app, ["doctor", str(log)])
+        assert result.exit_code == 1

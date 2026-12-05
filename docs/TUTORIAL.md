@@ -1,36 +1,39 @@
 # mxdeploy 上手教程（从零到会用）
 
-> 面向第一次使用 mxdeploy 的同学。跟着做一遍，你就能独立完成：**环境体检 → 一键部署 → 性能压测 → 报错排障** 全流程。
+> 面向第一次使用 mxdeploy 的同学。跟着做一遍，你就能独立完成：**环境体检 → 一键部署 → 服务管理 → 性能压测 → 报错排障** 全流程。
+>
+> 本教程所有命令与输出均对应 **v0.4.0**，示例输出来自真实运行。
 
 ---
 
 ## 0. mxdeploy 是干嘛的？（30 秒版）
 
-mxdeploy 是**国产 GPU（沐曦曦云）的一键部署 + 评测 + 排障工具**。
+mxdeploy 是**国产 GPU（沐曦曦云 C500 / MXMACA 生态）的一键部署 + 评测 + 排障工具**。
 
 以前你部署一个大模型到国产卡上，要手动配环境、手动装依赖、踩一堆没人回答过的坑；现在：
 
 ```bash
-mxdeploy init     # 体检：环境行不行？
-mxdeploy deploy   # 部署：把模型跑起来
-mxdeploy bench    # 压测：跑多快？卡不卡？
-mxdeploy doctor   # 排障：报错了？自动诊断
+mxdeploy init      # 体检：环境行不行？
+mxdeploy deploy    # 部署：把模型跑起来
+mxdeploy status    # 状态：服务还活着吗？
+mxdeploy bench     # 压测：跑多快？卡不卡？
+mxdeploy doctor    # 排障：报错了？自动诊断
 ```
 
-四条命令，从"想跑模型"到"模型跑起来且知道性能"。
+八条命令（另有 `stop` / `logs` / `version`），从"想跑模型"到"模型跑起来、知道性能、出问题能定位"。
 
 ---
 
-## 1. 环境要求（先确认你的机器）
+## 1. 环境要求
 
 | 项 | 要求 | 说明 |
 |---|---|---|
-| 系统 | Linux | 实测环境：模力方舟曦云 C500 实例 |
+| 系统 | Linux | 实测环境：模力方舟曦云 C500 实例（16G vGPU / 64G 整卡） |
 | Python | 3.10+ | `python3 --version` 确认 |
 | GPU | 沐曦曦云 C500（MXMACA 生态） | 有 `mx-smi` 命令即可 |
 | 依赖 | torch(+metax)、vllm(+maca) | 沐曦官方适配版，**千万别用 pip 覆盖** |
 
-> 💡 没有国产 GPU 也能学：`init` 和 `doctor` 可以在普通机器上跑（会提示检测不到 mx-smi），`deploy`/`bench` 需要真机。
+> 💡 没有国产 GPU 也能学：`init` / `doctor` / `status` / `stop` / `logs` 可以在普通机器上跑（会提示检测不到 mx-smi），`deploy` / `bench` 需要真机。
 
 ---
 
@@ -40,7 +43,7 @@ mxdeploy doctor   # 排障：报错了？自动诊断
 # 方式一：pip 安装（推荐）
 pip install mxdeploy
 
-# 如果报"No matching distribution"（镜像同步延迟），用官方源：
+# 如果报 "No matching distribution"（镜像同步延迟），用官方源：
 pip install mxdeploy -i https://pypi.org/simple
 
 # 方式二：源码安装（开发用）
@@ -53,8 +56,10 @@ pip install -e ".[dev]"
 
 ```bash
 mxdeploy version
-# mxdeploy 0.1.1
+# mxdeploy v0.4.0 — 国产 GPU 一键部署助手
 ```
+
+> **旧环境提示**：部分国产算力镜像的 pip 关闭了 build isolation（`no-build-isolation=true`），会使用系统自带的旧版 setuptools（< 61），此时可用 `pip install --no-build-isolation` 安装。
 
 ---
 
@@ -66,21 +71,36 @@ mxdeploy version
 mxdeploy init
 ```
 
-输出会告诉你：
+在一台**没有国产 GPU** 的机器上，真实输出如下（节选）：
 
-| 检测项 | 正常情况 | 异常情况 |
-|---|---|---|
-| mx-smi | 显示 GPU 型号、显存总量 | 未找到 → 没装 MACA 驱动 |
-| torch | 显示 `2.8.0+metax`（带 metax 后缀） | 不带 `+metax` → 装错了版本！ |
-| vLLM | 显示 `0.17.0+maca` | 不带 `+maca` → 装错了版本！ |
-| 系统信息 | CPU / 内存 / 磁盘 | — |
+```
+                                       mxdeploy 环境体检报告
+┌────────┬─────────┬──────────────────────────────────────┬───────────────────────────────────────┐
+│ 检查项 │ 状态    │ 详情                                 │ 提示                                  │
+├────────┼─────────┼──────────────────────────────────────┼───────────────────────────────────────┤
+│ mx-smi │ ✗ ERROR │ mx-smi 未找到（非国产 GPU            │ 未检测到国产                          │
+│        │         │ 环境或驱动未安装）                   │ GPU，检查驱动或确认运行在国产算力实 … │
+│ python │ ✓ OK    │ Python 3.12.9 (CPython)              │ -                                     │
+│ torch  │ ! WARN  │ torch 2.8.0+cpu                      │ 未检测到 +metax/+maca 标记，若在国产  │
+│        │         │                                      │ GPU 环境请使用官方适配版（pip instal… │
+│ vllm   │ ✗ ERROR │ vllm 导入失败且 MACA_PATH 未设置     │ export MACA_PATH=/opt/maca（triton    │
+│        │         │                                      │ metax 后端依赖此变量）                │
+│ system │ ✓ OK    │ Windows 11 (AMD64) | RAM 31924 MB    │ -                                     │
+└────────┴─────────┴──────────────────────────────────────┴───────────────────────────────────────┘
+
+✗ 2 项异常 — 环境不可用，先处理后再继续
+```
 
 **关键点：`+metax` 和 `+maca` 后缀**。这两个后缀代表"沐曦适配版"。如果 torch 显示 `2.8.0`（没后缀），说明有人用 pip 覆盖了适配版，GPU 会用不了——这时候先跑 `mxdeploy doctor` 看怎么修。
 
+常用选项：
+
 ```bash
-# 也可以输出 JSON（脚本用）
-mxdeploy init --output json
+mxdeploy init --format json     # 机器可读输出（脚本 / CI 用）
+mxdeploy init --exit-code       # 存在 error 项时以非零码退出，便于 CI 卡点
 ```
+
+> `init` 是秒级的：显存读 `mx-smi` 的 Vram Quota（vGPU 配额），torch 版本读包元数据，不 import torch（15s → 0.38s）。
 
 ---
 
@@ -92,28 +112,48 @@ mxdeploy init --output json
 mxdeploy deploy Qwen/Qwen2.5-3B-Instruct
 ```
 
-**一条命令内部自动完成 5 步：**
+**一条命令内部自动完成：**
 
 ```
-① 精度检查   → 检查模型格式（FP8？FP16？）是否被 C500 支持
-② 配置生成   → 根据模型和显存自动生成 vLLM 启动配置
-③ 服务拉起   → 启动 vLLM 服务（等待就绪）
-④ 健康检查   → 确认服务活着
-⑤ 推理验证   → 发一条测试请求，确认真的能回答
+① 精度检查   → 检查模型格式（FP8？FP16？）是否被 C500 支持，不支持直接拦截
+② 模型下载   → HF 模型名自动下载到 ~/.cache/mxdeploy/models（带实时进度条）
+③ 配置生成   → 根据模型和显存生成 vLLM 启动配置
+④ 服务拉起   → 后台启动 vLLM，实时显示启动阶段与剩余超时
+⑤ 健康检查   → 轮询 /health 直到就绪，并校验端口上跑的确实是本次部署的模型
 ```
 
-看到 `✅ 部署成功` 就说明模型已经跑起来了。
+服务就绪后会打印 `✓ 服务就绪 http://127.0.0.1:8000`，并把服务记录写入 `~/.mxdeploy/state.json`，供 `status` / `stop` / `logs` 使用。
 
-**常见情况：**
+**常用选项：**
 
 ```bash
-# FP8 模型（72B 那种）→ 会被自动拦截
-mxdeploy deploy Qwen/Qwen2.5-72B-Instruct-FP8
-# 输出：⚠️ 曦云 C500 不支持 FP8，请使用 FP16 或 INT8 版本
+# 换端口 / 调显存利用率 / 调最大序列长度
+mxdeploy deploy Qwen/Qwen2.5-7B-Instruct --port 8001 -g 0.85 -m 4096
 
-# 部署后不想要了
-mxdeploy deploy Qwen/Qwen2.5-3B-Instruct --stop
+# 14B 量化模型：跳过 torch.compile（规避 GPTQ fused 层分片检查 bug）
+mxdeploy deploy Qwen/Qwen2.5-14B-Instruct-GPTQ-Int4 --enforce-eager -m 4096
+
+# GLM 系模型：允许执行仓库自定义代码
+mxdeploy deploy THUDM/glm-4-9b-chat --trust-remote-code
+
+# 透传任意 vLLM 参数
+mxdeploy deploy Qwen/Qwen2.5-3B-Instruct --extra-args '--max-num-seqs 4 --swap-space 8'
+
+# 只生成配置不启动（CI / 预览）
+mxdeploy deploy Qwen/Qwen2.5-3B-Instruct --no-launch
+
+# 机器可读输出：进度提示走 stderr，stdout 只有纯 JSON
+mxdeploy deploy Qwen/Qwen2.5-3B-Instruct --format json
 ```
+
+**会被自动拦截的情况：**
+
+```bash
+# FP8 模型 → 曦云 C500 不支持，直接中止并提示换 FP16/INT8
+mxdeploy deploy Qwen/Qwen2.5-72B-Instruct-FP8
+```
+
+**OOM 自动降级**：启动失败且日志含显存不足时，会自动逐步降低 `--gpu-memory-utilization` 重试（最多 3 次）。
 
 > 💡 如果下载模型很慢或超时（huggingface 连不上），先设置镜像：
 > ```bash
@@ -122,88 +162,152 @@ mxdeploy deploy Qwen/Qwen2.5-3B-Instruct --stop
 
 ---
 
-## 5. 第三步：性能压测 `mxdeploy bench`
+## 5. 服务生命周期：`status` / `logs` / `stop`
+
+部署完不用手工 `kill`，mxdeploy 自己管得住。
+
+```bash
+# 查看本机由 mxdeploy 拉起的服务
+mxdeploy status
+
+# 只看某个端口 / 某个模型
+mxdeploy status --port 8000
+mxdeploy status --model Qwen/Qwen2.5-3B-Instruct
+
+# 看日志（末尾 50 行），或持续跟踪
+mxdeploy logs --port 8000
+mxdeploy logs --port 8000 --lines 200 --follow
+
+# 优雅停止（先 SIGTERM，超时未退出再强制结束）
+mxdeploy stop --port 8000
+
+# 立即强制结束，不等待优雅退出
+mxdeploy stop --port 8000 --force
+
+# 停掉全部记录的服务
+mxdeploy stop --all
+```
+
+没有任何服务时，`status` 的真实输出：
+
+```
+! 没有正在运行的 mxdeploy 服务
+提示: 用 mxdeploy deploy <model> 部署，或用 mxdeploy status 查看历史记录
+```
+
+`status` 会同时显示**进程是否存活**和 **HTTP 健康检查**结果；进程已退出的陈旧记录会被自动清理。
+
+---
+
+## 6. 性能压测 `mxdeploy bench`
 
 模型部署好了，测测它到底多快：
 
 ```bash
-mxdeploy bench Qwen/Qwen2.5-3B-Instruct
+mxdeploy bench
 ```
 
-会输出这样一份报告：
+`bench` 会自动探测已部署的模型（通过 `/v1/models`），默认并发 8 / 请求 50 / max_tokens 256。
 
-```
-吞吐 (Throughput)     160.99 tokens/s   ← 每秒生成多少个字，越高越好
-首token延迟 (TTFT)    40.85 ms          ← 问完到第一个字出来的时间，越低越跟手
-P95 延迟              72.32 ms          ← 95% 的请求都在这时间内，反映稳定性
-每token延迟 (TPOT)    6.11 ms           ← 生成每个字的平均耗时
-成功率                100%              ← 压测请求的成功比例
-显存占用              15361 MB / 16G    ← 部署后占了多少显存
+```bash
+# 指定模型 / 服务地址 / 压测强度
+mxdeploy bench --model Qwen/Qwen2.5-3B-Instruct --base-url http://127.0.0.1:8001
+mxdeploy bench --requests 100 --concurrency 16 --max-tokens 512
+
+# 输出格式与保存报告
+mxdeploy bench --format json            # 机器可读
+mxdeploy bench --format markdown        # Markdown 表格
+mxdeploy bench --output report.md       # 保存到文件（.json / .md）
 ```
 
-**这些指标怎么读？**
+**指标怎么读？**
 
 | 指标 | 大白话 | 什么时候该关注 |
 |---|---|---|
-| 吞吐 | 这卡每秒能吐多少字 | 批量任务（离线生成） |
+| 吞吐 | 单路请求每秒能吐多少字 | 对比不同模型 / 精度 |
 | TTFT | 打字聊天时"卡不卡" | 对话应用（在线交互） |
 | P95 | 最慢的 5% 请求有多慢 | 服务稳定性 / SLA |
 | TPOT | 每个字的生成速度 | 流式输出的流畅度 |
 | 成功率 | 有没有请求挂掉 | 服务健康度 |
 
-**换格式输出：**
-
-```bash
-mxdeploy bench Qwen/Qwen2.5-3B-Instruct --output json    # 机器可读
-mxdeploy bench Qwen/Qwen2.5-3B-Instruct --output markdown # 存报告
-```
-
-实测完整报告见 [BENCHMARK_3B_C500_16G.md](https://github.com/leo1852098393-blip/mxdeploy/blob/master/docs/BENCHMARK_3B_C500_16G.md)。
+> ⚠️ **指标口径说明（重要）**
+>
+> 当前 `bench` 报告的**「吞吐」是单路（per-stream）吞吐**，不是服务端聚合吞吐：它按「总生成量 ÷ 各请求耗时之和」计算，并发 N 时约等于单路生成速度（可用 `1000 / TPOT` 交叉验证）。若要评估服务端聚合吞吐，请结合并发数换算。
+>
+> 另外，**「tokens」实际统计的是流式返回的字符数**（`len(delta)`），压测 prompt 为中文，因此与真实 token 数存在偏差，跨语言不可直接比较。
+>
+> 完整实测矩阵见 [BENCHMARK_MATRIX_C500_16G.md](https://github.com/leo1852098393-blip/mxdeploy/blob/master/docs/BENCHMARK_MATRIX_C500_16G.md) 与 [BENCHMARK_64G_C500.md](https://github.com/leo1852098393-blip/mxdeploy/blob/master/docs/BENCHMARK_64G_C500.md)。
 
 ---
 
-## 6. 第四步：AI 排障 `mxdeploy doctor`
+## 7. AI 排障 `mxdeploy doctor`
 
 部署或运行出错了？把日志喂给 doctor：
 
 ```bash
-# 部署日志 / 运行日志都行
+# 部署日志 / 运行日志都行；不填则从 stdin 读
 mxdeploy doctor deploy.log
+cat deploy.log | mxdeploy doctor
 ```
 
-**内置知识库会自动命中已知坑：**
+**内置知识库会自动命中已知坑。** 以真实的 `MACA_PATH` 缺失崩溃日志为例：
 
 ```
-命中规则 NET-001
-问题：连接 huggingface.co 超时
-原因：国内网络无法直连 HF
-修复：export HF_ENDPOINT=https://hf-mirror.com 后重试
+命中 1 条已知问题:
+
+✗ [1] MACA_PATH 未设置导致 vllm/triton 导入崩溃  (ENV-001)
+  诊断: vllm/triton 的 metax 后端通过环境变量 MACA_PATH 定位国产 GPU SDK，该变量未设置时
+os.path.join 收到 None 直接崩溃。常见场景：非交互式 SSH 会话不加载 .bashrc，导致 export 未生效。
+  修复:
+    export MACA_PATH=/opt/maca
+    export LD_LIBRARY_PATH=/opt/maca/lib:/opt/maca/ompi/lib:/opt/maca/ucx/lib:/opt/mxdriver/lib:$LD_LIBRARY_PATH
+    export MACA_CLANG_PATH=/opt/maca/mxgpu_llvm/bin
+    # 或直接: source /root/.bashrc （交互式 shell）
+  命中上下文: ... __init__     self.libmaca_dirs = libmaca_dirs() TypeError: expected str, bytes or
+os.PathLike object, not NoneType ...
+
+✗ 存在 1 条严重问题，需处理后继续
 ```
 
-```
-命中规则 ENV-001
-问题：vLLM import 崩溃（非交互 SSH 环境）
-原因：MACA_PATH 未加载（SSH 不执行 .bashrc）
-修复：export MACA_PATH=/opt/maca 后重试
-```
+命中 **critical** 级别问题时，`doctor` 会以非零码退出，可直接接进 CI。
 
-**规则没命中？** 可以加 LLM 分析（可选，需配 LLM API）：
-
-```bash
-mxdeploy doctor deploy.log --llm-api-key sk-xxx
-```
-
-查看全部内置规则：
+查看知识库全部规则（当前 14 条，均来自真实环境实测）：
 
 ```bash
 mxdeploy doctor --list
+mxdeploy doctor --list --format json
 ```
 
-> 💡 遇到新坑并解决了？欢迎提 Issue 告诉我们，知识库会越来越全（下一步会支持知识库自动沉淀）。
+> 💡 遇到新坑并解决了？欢迎按 [CONTRIBUTING.md](https://github.com/leo1852098393-blip/mxdeploy/blob/master/CONTRIBUTING.md) 贡献一条知识库规则——这是对本项目最高价值的贡献形式。
 
 ---
 
-## 7. 完整实战：从零到报告（10 分钟版）
+## 8. 机器可读输出（`--format json`）
+
+**除 `version` 外的七条命令都支持 `--format json`**：`init` / `deploy` / `bench` / `doctor` / `status` / `stop` / `logs`。
+
+约定：
+
+- **stdout 只有纯 JSON**，可直接 `json.loads` 解析
+- 进度条、话术、警告等人类可读内容**全部走 stderr**
+- 出错时以**非零退出码**结束，便于脚本判断
+
+```bash
+# stdout 拿到纯 JSON，进度提示不影响解析
+mxdeploy status --format json | jq '.[0].alive'
+
+# CI 里卡点：存在 error 项就失败
+mxdeploy init --exit-code
+
+# 排障结果给脚本消费
+mxdeploy doctor deploy.log --format json
+```
+
+JSON 输出统一走 `mxdeploy/output.py`，绕开 rich 渲染——因为 rich 的 `Console.print` 会按终端宽度折行，把 JSON 结构插进换行符导致解析失败。
+
+---
+
+## 9. 完整实战：从零到报告
 
 ```bash
 # ① 安装
@@ -215,28 +319,35 @@ mxdeploy init
 # ③ 部署
 mxdeploy deploy Qwen/Qwen2.5-3B-Instruct
 
-# ④ 压测出报告
-mxdeploy bench Qwen/Qwen2.5-3B-Instruct --output markdown > report.md
+# ④ 确认服务状态
+mxdeploy status
 
-# ⑤ 模拟一个错误日志（比如 HF 超时），交给 doctor
-echo "raise ConnectionError: Failed to connect to huggingface.co" > deploy.log
+# ⑤ 压测出报告
+mxdeploy bench --output report.md
+
+# ⑥ 模拟一个错误日志，交给 doctor
+printf 'TypeError: expected str, bytes or os.PathLike object, not NoneType\n' > deploy.log
 mxdeploy doctor deploy.log
+
+# ⑦ 收工
+mxdeploy stop --all
 ```
 
 一套流程走完，你就能回答这三个问题：
+
 1. 环境能不能跑？（init）
-2. 模型跑起来没？（deploy）
+2. 模型跑起来没？（deploy + status）
 3. 跑多快、出问题怎么办？（bench + doctor）
 
 ---
 
-## 8. 常见问题 FAQ
+## 10. 常见问题 FAQ
 
 **Q1：pip install 报错 "No matching distribution"？**
 镜像同步延迟，用官方源：`pip install mxdeploy -i https://pypi.org/simple`
 
-**Q2：init 显示 torch 没有 +metax 后缀？**
-适配版被覆盖了。检查 `pip list | grep torch`，重新安装沐曦官方适配版（conda 环境 /opt/conda）。
+**Q2：init 显示 torch 没有 `+metax` 后缀？**
+适配版被覆盖了。检查 `pip list | grep -e torch -e metax -e maca`，从官方软件中心重新安装适配版。**严禁随意 `pip install/upgrade` 核心库。**
 
 **Q3：部署时报 HF 超时？**
 ```bash
@@ -244,42 +355,55 @@ export HF_ENDPOINT=https://hf-mirror.com
 ```
 
 **Q4：非交互 SSH 里 vLLM 起不来？**
+非交互 SSH 不加载 `.bashrc`，需要显式导出：
 ```bash
 export MACA_PATH=/opt/maca
 ```
 
 **Q5：FP8 模型部署被拦？**
-C500 不支持 FP8，换 FP16/INT8 版本模型。
+曦云 C500 不支持 FP8，换 FP16 / BF16 / INT8 版本模型。
 
 **Q6：OOM 显存不足？**
-换小模型 / 用量化版 / 减少并发（后续版本会自动推荐参数）。
+`deploy` 会自动降 `--gpu-memory-utilization` 重试；仍不行就减小 `--max-model-len`、换量化模型，或加 `--enforce-eager` 跳过 torch.compile。
 
-**Q7：Windows 上能跑吗？**
-CLI 能跑（init/doctor 可体验），deploy/bench 需要 Linux + 曦云真机。
+**Q7：14B GPTQ 量化模型报 "Detected some but not all shards ... are quantized"？**
+这是 vllm_metax 0.17 compile 模式的检查 bug，加 `--enforce-eager` 绕过（16G / 64G 均验证）。
+
+**Q8：GLM 系模型报需要 trust-remote-code？**
+加 `--trust-remote-code`。
+
+**Q9：量化版模型 bench 全部失败（ChatTemplateResolutionError）？**
+社区量化版 tokenizer 缺 `chat_template`，从官方仓库下载 `tokenizer_config.json` 覆盖本地模型目录同名文件。
+
+**Q10：端口被占用？**
+`mxdeploy status` 看是不是有旧服务，`mxdeploy stop --port 8000` 停掉，或换端口 `--port 8001`。
+
+**Q11：Windows 上能跑吗？**
+CLI 能跑（`init` / `doctor` / `status` / `stop` / `logs` 可完整体验），`deploy` / `bench` 需要 Linux + 曦云真机。
 
 ---
 
-## 9. 想参与开发？
+## 11. 想参与开发？
 
 ```bash
 git clone https://github.com/leo1852098393-blip/mxdeploy
 cd mxdeploy
 pip install -e ".[dev]"
-pytest          # 40 个测试全绿
+pytest          # 148 项测试全绿
 ```
 
 - 提 Bug / 建议：GitHub Issues
-- 加规则：看 `mxdeploy/knowledge/` 目录，格式照着写就行
+- 加知识库规则：看 `mxdeploy/knowledge/rules.py`，格式照着写就行（详见 [CONTRIBUTING.md](https://github.com/leo1852098393-blip/mxdeploy/blob/master/CONTRIBUTING.md) 第七节）
 - 路线图：[ROADMAP.md](https://github.com/leo1852098393-blip/mxdeploy/blob/master/docs/ROADMAP.md)
 
 ---
 
-## 10. 学习路线（接下来学什么）
+## 12. 学习路线（接下来学什么）
 
-1. ✅ 今天：跟着教程跑完 7 节，你已经是"会用"级别
-2. 📖 想深入：看 `docs/BENCHMARK_3B_C500_16G.md`，理解指标背后的意义
+1. ✅ 今天：跟着教程跑完第 9 节，你已经是"会用"级别
+2. 📖 想深入：看 `docs/BENCHMARK_MATRIX_C500_16G.md`，理解指标背后的意义
 3. 🔧 想动手：跑 `mxdeploy doctor --list` 看知识库，试着给知识库加一条你自己的踩坑规则
-4. 🚀 想进阶：关注 v0.2（Provider 架构 + Agent 化），把 mxdeploy 变成 Agent 工具
+4. 🚀 想进阶：看 [ROADMAP.md](https://github.com/leo1852098393-blip/mxdeploy/blob/master/docs/ROADMAP.md)，了解 Provider 架构与 Agent 化方向
 
 ---
 

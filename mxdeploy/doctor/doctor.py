@@ -137,11 +137,16 @@ def run(
         return
 
     results = _diagnose_with_progress(text)
+    critical = [r for r in results if r.entry.severity == SEVERITY_CRITICAL]
 
     if format == "json":
         from mxdeploy.output import print_json
 
         print_json([r.to_dict() for r in results])
+        # 退出码语义与表格模式保持一致：命中 critical 同样以非零码退出，
+        # 否则 --format json 接进 CI 时会漏掉严重问题（此前提前 return 导致恒为 0）。
+        if critical:
+            raise typer.Exit(1)
         return
 
     if not results:
@@ -162,7 +167,6 @@ def run(
         if r.matched_line:
             console.print(f"  [dim]命中上下文: ...{r.matched_line}...[/]")
 
-    critical = [r for r in results if r.entry.severity == SEVERITY_CRITICAL]
     if critical:
         console.print(f"\n[bold red]✗ 存在 {len(critical)} 条严重问题，需处理后继续[/]")
         raise typer.Exit(1)
