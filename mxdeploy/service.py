@@ -27,6 +27,15 @@ from mxdeploy.deploy.state import (
 
 console = Console()
 
+# POSIX 用 SIGKILL 强制结束；Windows 无 SIGKILL 语义，退回 SIGTERM
+_KILL_SIGNAL = getattr(signal, "SIGKILL", signal.SIGTERM)
+
+
+def _say(fmt: str, message: str) -> None:
+    """人类可读提示：JSON 模式下静默，保证 stdout 只有纯 JSON。"""
+    if fmt != "json":
+        console.print(message)
+
 
 def _probe_health(port: int, timeout: float = 3.0) -> Optional[dict]:
     """探测服务 /health；不可用返回 None。"""
@@ -113,7 +122,8 @@ def stop(
     model: Optional[str] = typer.Option(None, "--model", "-m", help="停止指定模型的服务"),
     all_services: bool = typer.Option(False, "--all", "-a", help="停止全部记录的服务"),
     timeout: int = typer.Option(30, "--timeout", help="等待优雅退出的秒数"),
-    force: bool = typer.Option(False, "--force", help="立即 SIGKILL，不等待优雅退出"),
+    force: bool = typer.Option(False, "--force", help="立即强制结束，不等待优雅退出"),
+    format: str = typer.Option("table", "--format", help="输出格式: table / json"),
 ) -> None:
     """停止 mxdeploy 拉起的服务。"""
     if all_services:
@@ -123,27 +133,45 @@ def stop(
         targets = [record] if record else []
 
     if not targets:
-        if port is not None or model is not None:
+        if format == "json":
+            from mxdeploy.output import print_json
+
+            print_json([])
+        elif port is not None or model is not None:
             console.print(f"[bold red]✗ 未找到匹配的服务[/] (port={port}, model={model})")
         else:
             console.print("[yellow]! 没有可停止的服务[/]")
         raise typer.Exit(1)
 
     stopped = 0
+    results: list[dict] = []
     for rec in targets:
+        entry = {
+            "model": rec.model,
+            "port": rec.port,
+            "pid": rec.pid,
+            "stopped": False,
+            "forced": False,
+            "reason": "",
+        }
+        results.append(entry)
+
         if not rec.pid:
-            console.print(f"[yellow]! {rec.model} (port {rec.port}) 没有 PID 记录，跳过[/]")
+            entry["reason"] = "没有 PID 记录，跳过"
+            _say(format, f"[yellow]! {rec.model} (port {rec.port}) 没有 PID 记录，跳过[/]")
             continue
 
         if not rec.is_alive():
-            console.print(f"[dim]· {rec.model} (port {rec.port}) 进程已退出，清理记录[/]")
+            entry["reason"] = "进程已退出，清理记录"
+            _say(format, f"[dim]· {rec.model} (port {rec.port}) 进程已退出，清理记录[/]")
             forget_service(rec.port)
             continue
 
         try:
             os.kill(rec.pid, signal.SIGTERM)
         except OSError as e:
-            console.print(f"[bold red]✗ 停止 {rec.model} 失败: {e}[/]")
+            entry["reason"] = f"停止失败: {e}"
+            _say(format, f"[bold red]✗ 停止 {rec.model} 失败: {e}[/]")
             continue
 
         if not force:
@@ -153,23 +181,35 @@ def stop(
                     break
                 time.sleep(0.5)
 
+        forced = False
         if rec.is_alive():
+            forced = True
             if not force:
-                console.print(
-                    f"[yellow]! {rec.model} 未在 {timeout}s 内退出，强制结束[/]"
+                _say(
+                    format,
+                    f"[yellow]! {rec.model} 未在 {timeout}s 内退出，强制结束[/]",
                 )
             try:
-                # Windows 无 SIGKILL 语义，统一用 SIGTERM 强杀
-                os.kill(rec.pid, signal.SIGTERM)
+                # POSIX 下用 SIGKILL 真正强制结束（此前统一用 SIGTERM，--force 实际并不强制）
+                os.kill(rec.pid, _KILL_SIGNAL)
             except OSError:
                 pass
             time.sleep(0.5)
 
         forget_service(rec.port)
         stopped += 1
-        console.print(f"[green]✓ 已停止 {rec.model}[/] (port {rec.port}, pid {rec.pid})")
+        entry["stopped"] = True
+        entry["forced"] = forced
+        _say(
+            format,
+            f"[green]✓ 已停止 {rec.model}[/] (port {rec.port}, pid {rec.pid})",
+        )
 
-    if stopped:
+    if format == "json":
+        from mxdeploy.output import print_json
+
+        print_json(results)
+    elif stopped:
         console.print(f"[bold green]✓ 共停止 {stopped} 个服务[/]")
 
 
@@ -178,8 +218,24 @@ def logs(
     model: Optional[str] = typer.Option(None, "--model", "-m", help="查看指定模型的服务日志"),
     lines: int = typer.Option(50, "--lines", "-n", help="显示末尾行数"),
     follow: bool = typer.Option(False, "--follow", "-f", help="持续跟踪输出"),
+    format: str = typer.Option("table", "--format", help="输出格式: table / json"),
 ) -> None:
     """查看部署服务的日志文件。"""
+    json_mode = format == "json"
+
+    def _fail(message: str) -> None:
+        """错误出口：JSON 模式输出错误对象，表格模式打印提示；均以非零码退出。"""
+        if json_mode:
+            from mxdeploy.output import print_json
+
+            print_json({"error": message})
+        else:
+            console.print(f"[bold red]✗ {message}[/]")
+        raise typer.Exit(1)
+
+    if json_mode and follow:
+        _fail("--format json 与 --follow 不兼容（JSON 需一次性输出完整结构）")
+
     if port is not None or model is not None:
         record = find_service(port=port, model=model)
     else:
@@ -187,27 +243,39 @@ def logs(
         record = records[0] if records else None
 
     if record is None:
-        console.print("[bold red]✗ 未找到服务记录[/] — 请先部署或用 --port/--model 指定")
-        raise typer.Exit(1)
+        _fail("未找到服务记录 — 请先部署或用 --port/--model 指定")
 
     if not record.logfile:
-        console.print("[bold red]✗ 该服务没有日志文件记录[/]")
-        raise typer.Exit(1)
+        _fail("该服务没有日志文件记录")
 
     path = Path(record.logfile)
     if not path.exists():
-        console.print(f"[bold red]✗ 日志文件不存在: {record.logfile}[/]")
-        raise typer.Exit(1)
+        _fail(f"日志文件不存在: {record.logfile}")
 
     def _tail(n: int) -> list[str]:
         try:
             content = path.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError as e:
-            console.print(f"[bold red]✗ 读取日志失败: {e}[/]")
-            raise typer.Exit(1)
+            _fail(f"读取日志失败: {e}")
+            return []  # 不会走到（_fail 已退出）
         return content[-n:]
 
-    for line in _tail(lines):
+    tail = _tail(lines)
+
+    if json_mode:
+        from mxdeploy.output import print_json
+
+        print_json(
+            {
+                "model": record.model,
+                "port": record.port,
+                "logfile": record.logfile,
+                "lines": tail,
+            }
+        )
+        return
+
+    for line in tail:
         console.print(line, markup=False, highlight=False)
 
     if follow:

@@ -23,6 +23,7 @@ def run(
     trust_remote_code: bool = typer.Option(False, "--trust-remote-code", help="允许加载模型仓库自定义代码（GLM 系模型需要）"),
     quantization: str = typer.Option(None, "--quantization", help="量化方式: gptq / awq（默认按模型名自动检测）"),
     extra_args: str = typer.Option(None, "--extra-args", help="额外 vLLM 启动参数（空格分隔，如 '--max-num-seqs 4 --swap-space 8'）"),
+    format: str = typer.Option("table", "--format", help="输出格式: table / json"),
 ) -> None:
     """一键部署模型到国产 GPU：精度检查 → vLLM 配置生成 → 服务拉起 → 健康检查。"""
     extra = None
@@ -41,6 +42,11 @@ def run(
         enforce_eager=enforce_eager,
         trust_remote_code=trust_remote_code,
         quantization=quantization,
+        json_mode=(format == "json"),
     )
+    if format == "json":
+        from mxdeploy.output import print_json
+
+        print_json(result.to_dict())
     if not result.success:
         raise typer.Exit(1)

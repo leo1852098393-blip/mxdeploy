@@ -18,6 +18,8 @@ from mxdeploy.deploy.state import ServiceRecord, record_service
 from mxdeploy.tips import DEPLOY_TIPS, DOWNLOAD_TIPS, tip
 
 console = Console()
+# JSON 模式下进度/状态提示改走 stderr，保证 stdout 只有纯 JSON
+err_console = Console(stderr=True)
 
 
 @dataclass
@@ -31,6 +33,18 @@ class DeployResult:
     logfile: Optional[str] = None
     health: Optional[dict] = None
     message: str = ""
+
+    def to_dict(self) -> dict:
+        """机器可读输出（--format json）。"""
+        return {
+            "success": self.success,
+            "model": self.model,
+            "port": self.port,
+            "pid": self.pid,
+            "logfile": self.logfile,
+            "health": self.health,
+            "message": self.message,
+        }
 
 
 class VLLMDeployer:
@@ -53,6 +67,7 @@ class VLLMDeployer:
         logfile: str = "/tmp/mxdeploy_vllm.log",
         health_timeout: int = 600,
         health_interval: int = 5,
+        out: Optional[Console] = None,
     ):
         self.cmd = cmd
         self.port = port
@@ -60,6 +75,8 @@ class VLLMDeployer:
         self.health_timeout = health_timeout
         self.health_interval = health_interval
         self.proc: Optional[subprocess.Popen] = None
+        # 输出目标：默认模块级 console（stdout）；JSON 模式传入 stderr console
+        self.console = out if out is not None else console
 
     def _health_url(self) -> str:
         return f"http://127.0.0.1:{self.port}/health"
@@ -87,7 +104,7 @@ class VLLMDeployer:
             start_new_session=True,
             env=os.environ.copy(),
         )
-        console.print(f"[cyan]✓ 服务已启动[/] PID={self.proc.pid}，日志: {self.logfile}")
+        self.console.print(f"[cyan]✓ 服务已启动[/] PID={self.proc.pid}，日志: {self.logfile}")
 
     def _detect_stage(self) -> str:
         """从 vLLM 日志尾部解析当前启动阶段，供进度条展示。"""
@@ -106,7 +123,7 @@ class VLLMDeployer:
     def wait_healthy(self) -> dict:
         """轮询 /health 直到就绪。终端环境显示进度条，非终端退化为文字轮询。"""
         deadline = time.time() + self.health_timeout
-        if console.is_terminal:
+        if self.console.is_terminal:
             return self._wait_healthy_progress(deadline)
         return self._wait_healthy_text(deadline)
 
@@ -142,7 +159,7 @@ class VLLMDeployer:
             SpinnerColumn(),
             TextColumn("[bold cyan]{task.description}[/]"),
             TimeElapsedColumn(),
-            console=console,
+            console=self.console,
             transient=True,
         ) as progress:
             task = progress.add_task("启动中", total=None)
@@ -174,7 +191,7 @@ class VLLMDeployer:
             if now - last_print >= 10:
                 remain = max(0, int(deadline - now))
                 idx = int(now - start) // 10
-                console.print(
+                self.console.print(
                     f"[cyan]⏳ {self._detect_stage()}… {tip(DEPLOY_TIPS, idx)}"
                     f"（已等待 {int(now - start)}s，剩余 {remain}s）[/]"
                 )
@@ -206,16 +223,22 @@ class VLLMDeployer:
             return "(无法读取日志)"
 
 
-def _ensure_model_local_with_progress(model: str) -> str:
-    """HF 模型名自动下载（终端进度条 / 非终端 \r 原地刷新），本地路径原样返回。"""
+def _ensure_model_local_with_progress(
+    model: str, out: Optional[Console] = None
+) -> str:
+    """HF 模型名自动下载（终端进度条 / 非终端 \r 原地刷新），本地路径原样返回。
+
+    out 决定输出目标：默认 stdout；JSON 模式传入 stderr console，避免污染 stdout。
+    """
+    out = out if out is not None else console
     if is_local_path(model):
         return model
-    console.print(f"[bold cyan]⬇ 模型未在本地，开始下载:[/] {model}")
+    out.print(f"[bold cyan]⬇ 模型未在本地，开始下载:[/] {model}")
 
     def _fmt_mb(n: int) -> str:
         return f"{n / 1024 / 1024:.0f}MB"
 
-    if console.is_terminal:
+    if out.is_terminal:
         from rich.progress import (
             BarColumn,
             Progress,
@@ -233,7 +256,7 @@ def _ensure_model_local_with_progress(model: str) -> str:
             TextColumn("{task.fields[bytes]}"),
             TextColumn("[cyan]{task.description}[/]"),
             TimeElapsedColumn(),
-            console=console,
+            console=out,
             transient=True,
         ) as progress:
             task = progress.add_task(
@@ -256,6 +279,7 @@ def _ensure_model_local_with_progress(model: str) -> str:
     # 非终端：\r 原地刷新（~0.8s 一次，接近实时），布局固定：% + 进度条 + 字节在前，话术在后
     import sys as _sys
 
+    stream = getattr(out, "file", None) or _sys.stdout
     start = time.time()
     bar_width = 22
     last_render = [0.0]
@@ -270,11 +294,11 @@ def _ensure_model_local_with_progress(model: str) -> str:
         bar = "█" * filled + "░" * (bar_width - filled)
         idx = int(now - start) // 2
         elapsed = int(now - start)
-        _sys.stdout.write(
+        stream.write(
             f"\r⏳ {pct:>3}% {bar} {_fmt_mb(done)}/{_fmt_mb(total)}"
             f" | {tip(DOWNLOAD_TIPS, idx)}（{elapsed}s）"
         )
-        _sys.stdout.flush()
+        stream.flush()
 
     def on_progress(done: int, total: int, files_done: int) -> None:
         render(done, total, files_done)
@@ -282,10 +306,10 @@ def _ensure_model_local_with_progress(model: str) -> str:
     try:
         local = ensure_model_local(model, on_progress=on_progress)
         render(1, 1, 1, force=True)  # 最终 100% 定格
-        _sys.stdout.write("\n")
+        stream.write("\n")
         return local
     except Exception:
-        _sys.stdout.write("\r" + " " * 100 + "\r")
+        stream.write("\r" + " " * 100 + "\r")
         raise
 
 
@@ -302,11 +326,16 @@ def deploy(
     enforce_eager: bool = False,
     trust_remote_code: bool = False,
     quantization: Optional[str] = None,
+    json_mode: bool = False,
 ) -> DeployResult:
-    """执行部署流程：预检 → 生成配置 → 启动 → 健康检查（含 OOM 自动降级重试）。"""
+    """执行部署流程：预检 → 生成配置 → 启动 → 健康检查（含 OOM 自动降级重试）。
+
+    json_mode=True 时所有进度/状态提示改走 stderr，stdout 留给调用方输出纯 JSON。
+    """
     from mxdeploy.deploy.config import build_config
 
-    console.print(f"[bold]部署模型:[/] {model}")
+    out = err_console if json_mode else console
+    out.print(f"[bold]部署模型:[/] {model}")
 
     # OOM 自动降级：启动失败且日志含显存不足时，逐步降低显存利用率重试
     max_attempts = 3
@@ -329,33 +358,33 @@ def deploy(
         # 打印预检警告
         if config.warnings:
             for w in config.warnings:
-                console.print(f"[yellow]⚠ {w}[/]")
+                out.print(f"[yellow]⚠ {w}[/]")
 
         pc = config.warnings and any("FP8" in w for w in config.warnings)
         if pc:
-            console.print("[bold red]✗ 模型精度不被支持，部署中止[/]")
+            out.print("[bold red]✗ 模型精度不被支持，部署中止[/]")
             return DeployResult(success=False, model=model, port=port, message="FP8 模型不受支持")
 
         # 确保模型在本地：HF 模型名自动下载（带进度条），本地路径直接用
-        model = _ensure_model_local_with_progress(model)
+        model = _ensure_model_local_with_progress(model, out=out)
         config.model = model
 
         # 打印将要执行的命令
         if python_bin is None:
             python_bin = sys.executable
         cmd = config.to_command(python_bin=python_bin)
-        console.print("[bold cyan]启动命令:[/]")
-        console.print("  " + " ".join(cmd))
+        out.print("[bold cyan]启动命令:[/]")
+        out.print("  " + " ".join(cmd))
 
         if no_launch:
-            console.print("[yellow]--no-launch 模式，仅生成配置，不实际启动[/]")
+            out.print("[yellow]--no-launch 模式，仅生成配置，不实际启动[/]")
             return DeployResult(
                 success=True, model=model, port=port, message="配置已生成（未启动）"
             )
 
-        deployer = VLLMDeployer(cmd=cmd, port=port, health_timeout=timeout)
+        deployer = VLLMDeployer(cmd=cmd, port=port, health_timeout=timeout, out=out)
         if deployer._port_in_use():
-            console.print(
+            out.print(
                 f"[bold red]✗ 端口 {port} 已被占用[/] — 可能已有服务在运行，"
                 f"请先停止旧服务（如 mxdeploy stop 或 kill 对应 vLLM 进程）再部署"
             )
@@ -370,34 +399,34 @@ def deploy(
             if "out of memory" in err_text and gpu_memory_utilization > 0.6:
                 gpu_memory_utilization = round(gpu_memory_utilization - 0.05, 2)
                 attempt += 1
-                console.print(
+                out.print(
                     f"[yellow]⚠ 检测到显存不足，降低显存利用率至 {gpu_memory_utilization} 重试 ({attempt}/{max_attempts})[/]"
                 )
                 continue
-            console.print(f"[bold red]✗ 部署失败[/]\n{e}")
+            out.print(f"[bold red]✗ 部署失败[/]\n{e}")
             return DeployResult(
                 success=False, model=model, port=port, logfile=deployer.logfile, message=str(e)
             )
         except TimeoutError as e:
-            console.print(f"[bold red]✗ 部署超时[/]\n{e}")
+            out.print(f"[bold red]✗ 部署超时[/]\n{e}")
             return DeployResult(
                 success=False, model=model, port=port, logfile=deployer.logfile, message=str(e)
             )
 
         models = deployer.fetch_models()
-        console.print(f"[bold green]✓ 服务就绪[/] http://127.0.0.1:{port}")
+        out.print(f"[bold green]✓ 服务就绪[/] http://127.0.0.1:{port}")
         if models and "error" not in models[0]:
             served_id = models[0].get("id", "")
             # 校验就绪服务是否为本次部署的模型（防止端口被旧服务占用时的误判）
             if served_id and model not in served_id and served_id not in model:
-                console.print(
+                out.print(
                     f"[bold yellow]⚠ 注意:[/] 端口 {port} 上运行的是其他模型 ({served_id})，"
                     f"不是 {model} — 请确认服务状态（可能端口被旧服务占用）"
                 )
             for m in models:
-                console.print(f"  [cyan]模型:[/] {m.get('id', '?')}")
+                out.print(f"  [cyan]模型:[/] {m.get('id', '?')}")
         else:
-            console.print(f"  [yellow]模型列表:[/] {models}")
+            out.print(f"  [yellow]模型列表:[/] {models}")
 
         # 记录服务状态，供 mxdeploy status / stop / logs 使用
         try:
