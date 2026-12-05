@@ -1,6 +1,6 @@
 # mxdeploy 上手教程（从零到会用）
 
-> 面向第一次使用 mxdeploy 的同学。跟着做一遍，你就能独立完成：**环境体检 → 一键部署 → 服务管理 → 性能压测 → 报错排障** 全流程。
+> 面向第一次使用 mxdeploy 的同学。跟着做一遍，你就能独立完成：**环境体检 → 参数推荐 → 一键部署 → 服务管理 → 性能压测 → 报错排障** 全流程。
 >
 > 本教程所有命令与输出均对应 **v0.4.0**，示例输出来自真实运行。
 
@@ -104,7 +104,85 @@ mxdeploy init --exit-code       # 存在 error 项时以非零码退出，便于
 
 ---
 
-## 4. 第二步：一键部署 `mxdeploy deploy`
+## 4. 参数推荐 `mxdeploy recommend`（部署前先算一算）
+
+不确定该用什么量化、显存利用率、上下文长度？先让它按**实测显存配额**推演一遍：
+
+```bash
+mxdeploy recommend Qwen/Qwen2.5-7B-Instruct
+```
+
+它会做三件事：读 `mx-smi` 拿显存配额 → 读模型 `config.json` 精确算每 token 的 KV cache（读不到就估算并明确标注）→ 按「权重 + 固定开销 + compile 预留 = 剩余给 KV cache」推演可支撑的上下文长度。
+
+**它只给建议，不会改任何配置，也不会启动服务**，采纳与否由你决定。
+
+真实输出（16G vGPU 配额，联网读到了 config.json）：
+
+```console
+$ mxdeploy recommend Qwen/Qwen2.5-7B-Instruct --gpu-memory-mb 16000
+参数推荐 — Qwen/Qwen2.5-7B-Instruct
+实测环境: 未知，显存配额 16000 MB
+参数量: 约 7B　KV/token: 56 KB（config.json（HF））
+
+✓ 推荐配置
+┌──────────────────────────┬────────┬─────────────────────────────────────────┐
+│ 参数                     │ 推荐值 │ 说明                                    │
+├──────────────────────────┼────────┼─────────────────────────────────────────┤
+│ 量化                     │ INT8   │ 需换用 INT8 量化版本的模型（如 *-INT8） │
+│ --gpu-memory-utilization │ 0.8    │ 不建议超过 0.85（MEM-002）              │
+│ --max-model-len          │ 32768  │ KV 预算 2868 MB 推算                    │
+│ --enforce-eager          │ 否     │ 保留 compile，性能更好                  │
+└──────────────────────────┴────────┴─────────────────────────────────────────┘
+
+推理依据
+  · 显存配额 16000 MB × util 0.8 = 12800 MB 可用
+  · INT8 权重约 7884 MB，扣除固定开销与 compile 预留后 KV cache 预算约 2868 MB
+  · 按 56 KB/token（config.json（HF））推算，可支撑 max-model-len ≈ 32768
+  · FP16 权重约 14336 MB 超出预算，故推荐 INT8 量化
+  · 固定开销按 1024 MB 保守估算（无实测标定），实际 KV cache 
+可能更大：可从推荐值起步，确认稳定后逐步上调 max-model-len
+  · 显存利用率建议 0.8：MEM-002 实测 16G vGPU 上 util 0.9 触发 torch.compile 
+autotune OOM，0.8 安全；不建议超过 0.85
+  · INT8 权重占用为估算值（1.1 GB/B），无实测标定
+
+其他精度下的推演
+┌──────┬───────────┬──────────────┬────────────┬──────┐
+│ 精度 │ 权重 (MB) │ KV 预算 (MB) │ 可支撑长度 │ 可用 │
+├──────┼───────────┼──────────────┼────────────┼──────┤
+│ FP16 │     14336 │            0 │          - │ ✗    │
+│ INT4 │      5662 │         5090 │      32768 │ ✓    │
+└──────┴───────────┴──────────────┴────────────┴──────┘
+
+本命令只给建议，不会修改任何配置，也不会启动服务。
+采纳请显式传参，例如：mxdeploy deploy Qwen/Qwen2.5-7B-Instruct -g 0.8 -m 32768
+```
+
+**常用选项：**
+
+```bash
+# 按指定显存利用率推演（默认 0.8）
+mxdeploy recommend Qwen/Qwen2.5-7B-Instruct -g 0.85
+
+# 手动指定显存配额（MB），跳过 mx-smi —— 没有国产 GPU 的机器上也能试算
+mxdeploy recommend Qwen/Qwen2.5-7B-Instruct --gpu-memory-mb 16000
+
+# 不联网拉 config.json，KV cache 一律用估算值
+mxdeploy recommend Qwen/Qwen2.5-7B-Instruct --no-remote
+
+# 机器可读输出
+mxdeploy recommend Qwen/Qwen2.5-7B-Instruct --format json
+```
+
+**几个容易踩的点：**
+
+- **推荐值都有出处**：每条依据都标了知识库规则 ID（如 `MEM-002`）或「估算」字样，没有凭空捏造的精确数字。
+- **模型名带量化后缀时不会乱推荐**：比如 `*-GPTQ-Int4`，它只会按 INT4 推演——权重精度是固定的，想换精度得换模型版本。
+- **推演不出可用配置时退出码为 1**（和 `stop` / `doctor` 的「无结果即非零」一致），方便脚本判断。
+- **固定开销是保守估算**：推荐长度偏保守，确认稳定后可以逐步往上调。
+
+---
+
+## 5. 第二步：一键部署 `mxdeploy deploy`
 
 体检没问题，开始部署模型（以 Qwen2.5-3B 为例）：
 
@@ -162,7 +240,7 @@ mxdeploy deploy Qwen/Qwen2.5-72B-Instruct-FP8
 
 ---
 
-## 5. 服务生命周期：`status` / `logs` / `stop`
+## 6. 服务生命周期：`status` / `logs` / `stop`
 
 部署完不用手工 `kill`，mxdeploy 自己管得住。
 
@@ -199,7 +277,7 @@ mxdeploy stop --all
 
 ---
 
-## 6. 性能压测 `mxdeploy bench`
+## 7. 性能压测 `mxdeploy bench`
 
 模型部署好了，测测它到底多快：
 
@@ -240,7 +318,7 @@ mxdeploy bench --output report.md       # 保存到文件（.json / .md）
 
 ---
 
-## 7. AI 排障 `mxdeploy doctor`
+## 8. AI 排障 `mxdeploy doctor`
 
 部署或运行出错了？把日志喂给 doctor：
 
@@ -282,9 +360,9 @@ mxdeploy doctor --list --format json
 
 ---
 
-## 8. 机器可读输出（`--format json`）
+## 9. 机器可读输出（`--format json`）
 
-**除 `version` 外的七条命令都支持 `--format json`**：`init` / `deploy` / `bench` / `doctor` / `status` / `stop` / `logs`。
+**除 `version` 外的八条命令都支持 `--format json`**：`init` / `recommend` / `deploy` / `bench` / `doctor` / `status` / `stop` / `logs`。
 
 约定：
 
@@ -307,7 +385,7 @@ JSON 输出统一走 `mxdeploy/output.py`，绕开 rich 渲染——因为 rich 
 
 ---
 
-## 9. 完整实战：从零到报告
+## 10. 完整实战：从零到报告
 
 ```bash
 # ① 安装
@@ -316,32 +394,35 @@ pip install mxdeploy -i https://pypi.org/simple
 # ② 体检（确认 torch 带 +metax，vLLM 带 +maca）
 mxdeploy init
 
-# ③ 部署
+# ③ 先算一算参数（只建议，不改配置）
+mxdeploy recommend Qwen/Qwen2.5-3B-Instruct
+
+# ④ 部署
 mxdeploy deploy Qwen/Qwen2.5-3B-Instruct
 
-# ④ 确认服务状态
+# ⑤ 确认服务状态
 mxdeploy status
 
-# ⑤ 压测出报告
+# ⑥ 压测出报告
 mxdeploy bench --output report.md
 
-# ⑥ 模拟一个错误日志，交给 doctor
+# ⑦ 模拟一个错误日志，交给 doctor
 printf 'TypeError: expected str, bytes or os.PathLike object, not NoneType\n' > deploy.log
 mxdeploy doctor deploy.log
 
-# ⑦ 收工
+# ⑧ 收工
 mxdeploy stop --all
 ```
 
 一套流程走完，你就能回答这三个问题：
 
 1. 环境能不能跑？（init）
-2. 模型跑起来没？（deploy + status）
+2. 该用什么参数、跑起来没？（recommend + deploy + status）
 3. 跑多快、出问题怎么办？（bench + doctor）
 
 ---
 
-## 10. 常见问题 FAQ
+## 11. 常见问题 FAQ
 
 **Q1：pip install 报错 "No matching distribution"？**
 镜像同步延迟，用官方源：`pip install mxdeploy -i https://pypi.org/simple`
@@ -383,7 +464,7 @@ CLI 能跑（`init` / `doctor` / `status` / `stop` / `logs` 可完整体验）�
 
 ---
 
-## 11. 想参与开发？
+## 12. 想参与开发？
 
 ```bash
 git clone https://github.com/leo1852098393-blip/mxdeploy
@@ -398,9 +479,9 @@ pytest          # 148 项测试全绿
 
 ---
 
-## 12. 学习路线（接下来学什么）
+## 13. 学习路线（接下来学什么）
 
-1. ✅ 今天：跟着教程跑完第 9 节，你已经是"会用"级别
+1. ✅ 今天：跟着教程跑完第 10 节，你已经是"会用"级别
 2. 📖 想深入：看 `docs/BENCHMARK_MATRIX_C500_16G.md`，理解指标背后的意义
 3. 🔧 想动手：跑 `mxdeploy doctor --list` 看知识库，试着给知识库加一条你自己的踩坑规则
 4. 🚀 想进阶：看 [ROADMAP.md](https://github.com/leo1852098393-blip/mxdeploy/blob/master/docs/ROADMAP.md)，了解 Provider 架构与 Agent 化方向

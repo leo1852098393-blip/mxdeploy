@@ -12,7 +12,7 @@ import typer
 from rich.console import Console
 
 from mxdeploy.envcheck import envcheck
-from mxdeploy.deploy import deploy
+from mxdeploy.deploy import deploy, recommend
 from mxdeploy.bench import bench
 from mxdeploy.doctor import doctor
 from mxdeploy.service import logs, status, stop
@@ -27,6 +27,7 @@ console = Console()
 
 app.command(name="init")(envcheck.run)
 app.command(name="deploy")(deploy.run)
+app.command(name="recommend")(recommend.run)
 app.command(name="bench")(bench.run)
 app.command(name="doctor")(doctor.run)
 app.command(name="status")(status)

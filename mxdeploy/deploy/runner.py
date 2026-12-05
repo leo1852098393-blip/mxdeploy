@@ -337,6 +337,15 @@ def deploy(
     out = err_console if json_mode else console
     out.print(f"[bold]部署模型:[/] {model}")
 
+    # 实测显存配额：让预检按真实容量判断，而非写死的 16G 经验值
+    detected_mb = 0
+    try:
+        from mxdeploy.envcheck.detector import check_mx_smi
+
+        detected_mb = check_mx_smi()[2] or 0
+    except Exception:  # 检测失败不影响部署，退回经验判断
+        detected_mb = 0
+
     # OOM 自动降级：启动失败且日志含显存不足时，逐步降低显存利用率重试
     max_attempts = 3
     attempt = 0
@@ -350,6 +359,7 @@ def deploy(
             extra_args=extra_args,
             enforce_eager=enforce_eager,
             trust_remote_code=trust_remote_code,
+            gpu_memory_mb=detected_mb or None,
         )
         # 显式 --quantization 覆盖自动检测
         if quantization:

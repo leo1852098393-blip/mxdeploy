@@ -119,8 +119,12 @@ def build_config(
     extra_args: list[str] | None = None,
     enforce_eager: bool = False,
     trust_remote_code: bool = False,
+    gpu_memory_mb: int | None = None,
 ) -> DeployConfig:
-    """根据模型与显存生成部署配置，含显存预检。"""
+    """根据模型与显存生成部署配置，含显存预检。
+
+    gpu_memory_mb 为实测显存配额（MB）；传 None 或 0 时退化为「按 16G 实例」的经验判断。
+    """
     pc = check_precision(model)
     warnings = list(pc.warnings)
 
@@ -156,9 +160,25 @@ def build_config(
     # 显存预检：FP16 全精度下参数规模是否超出实例承载
     if params_b is not None and config.quantization is None and precision != "int8":
         est_gb = params_b * 2  # FP16 权重
-        if est_gb > 13.5:  # 16G 实例约 14.4G 可用，留余量
+        if gpu_memory_mb and gpu_memory_mb > 0:
+            # 按实测配额与当前 util 推算，口径与 `mxdeploy recommend` 保持一致
+            from mxdeploy.deploy.planner import COMPILE_RESERVE_MB, RUNTIME_OVERHEAD_MB
+
+            safe_gb = (
+                gpu_memory_mb * gpu_memory_utilization - RUNTIME_OVERHEAD_MB - COMPILE_RESERVE_MB
+            ) / 1024
+            if est_gb > safe_gb:
+                warnings.append(
+                    f"模型约 {params_b:.0f}B 参数，FP16 权重约 {est_gb:.0f}GB，"
+                    f"超出本机可用显存（配额 {gpu_memory_mb} MB × util {gpu_memory_utilization}，"
+                    f"扣固定开销后约 {max(safe_gb, 0):.1f}GB 可用于权重）"
+                    "——建议 INT8/INT4 量化或换小模型；"
+                    f"可用 `mxdeploy recommend {model}` 查看完整推演"
+                )
+        elif est_gb > 13.5:  # 未检测到显存：按 16G 实例约 14.4G 可用估算
             warnings.append(
                 f"模型约 {params_b:.0f}B 参数，FP16 权重约 {est_gb:.0f}GB，"
-                f"超出 16G 实例承载（建议 INT8/INT4 量化或换小模型）"
+                f"超出 16G 实例承载（建议 INT8/INT4 量化或换小模型；"
+                f"64G 整卡等更大显存请用 `mxdeploy recommend {model}` 按实测配额推演）"
             )
     return config

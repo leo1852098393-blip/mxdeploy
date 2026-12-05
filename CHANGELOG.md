@@ -1,5 +1,19 @@
 # Changelog
 
+## 未发布（Unreleased）
+
+- **新增 `mxdeploy recommend` 参数推荐**：按实测显存配额推演量化方式 / 显存利用率 / max-model-len / 是否 eager。KV cache 优先读模型 `config.json` 精确计算（`2 × layers × kv_heads × head_dim × 2`），读不到则回退估算并明确标注误差范围。**只给建议，不改任何配置、不启动服务**；每条推理依据都标注来源（知识库规则 ID 或「估算」），推演不出可用配置时退出码为 1
+- **推荐引擎内置知识库回归防线**：MEM-002（util 0.8 安全、0.9 触发 autotune OOM）、MEM-003（16G 上 14B-INT4 需降到 4096）、MISC-005（GPTQ-Int4 必须 eager）、PREC-001（FP8 不支持）均已固化为测试断言，推荐结果不会超出实测验证过的范围
+- **修复 build_config 写死 13.5GB 的显存预检**：改为按实测显存配额 × util 动态推算（口径与 recommend 一致），未检测到显存时才退回 16G 经验值；64G 整卡不再误报「超出 16G 实例承载」
+- **修复已量化模型被推荐 FP16 的错误**：模型名带 `GPTQ-Int4` / `AWQ` 等后缀时，权重精度固定，推荐引擎只按该精度推演并提示「换精度需换模型版本」
+- **deploy / stop / logs 补齐 `--format json`**：兑现 README 的机器可读输出承诺；`stop` 输出 `{model, port, pid, stopped, forced, reason}` 列表，`logs` 输出 `{model, port, logfile, lines}`，错误路径统一 `{"error": ...}`；`--format json` 与 `--follow` 互斥
+- **修复 `--force` 在 Linux 不强制**：`stop` 改用 `SIGKILL`（原先只有 `SIGTERM`）
+- **修复 `doctor --format json` 退出码恒为 0**：JSON 分支提前 return 跳过了非零退出逻辑，现与表格模式语义一致（命中 critical 即非零）
+- **修复 CI 纯 CPU 环境因缺 torch 而失败**：测试不再依赖本机安装 torch，改为强制走包元数据慢路径 + `sys.modules` 注入假 torch；项目 CI 首次全绿
+- **依赖升级**：`actions/checkout` 4 → 7、`actions/setup-python` 5 → 7
+- **文档**：`docs/TUTORIAL.md` 全文重写对齐真实 CLI（原文档有 5 处命令根本不存在），新增 recommend 章节；README 补充 bench 指标口径说明（吞吐为单流 per-stream、tokens 实为字符数）与 recommend 示例；示例输出均取自真实运行
+- 190 项测试全绿（新增 42 项 recommend 用例）
+
 ## 0.4.0 (2026-11-28) — 工程化与社区基建（入选青年开源专项基金种子计划基础级）
 
 - **入选青年开源专项基金种子计划基础级项目**：本版本面向开源社区评审口径（技术价值 / 项目可行性 / 开源影响力 / 社区潜力 / 生态贡献）做系统性升级

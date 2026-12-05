@@ -27,12 +27,13 @@ mxdeploy 把这些真实踩坑沉淀成**可执行的一键流程与知识库**�
 
 ## Features
 
+- **参数推荐**：`recommend` 按实测显存配额推演量化方式 / 显存利用率 / max-model-len / 是否 eager，推理依据全部标注来源（知识库规则 ID 或实测数据），估算值明确标注为估算；**只给建议，不改任何配置**
 - **一键部署**：精度检查 → vLLM 配置生成 → 服务拉起 → 健康检查，全程自动化；FP8 等不支持的模型提前拦截；HF 模型自动下载（带实时进度条）
 - **环境体检**：秒级检测 mx-smi / torch(+metax) / vLLM(+maca) 适配状态（读包元数据，不加载 torch，15s → 0.38s）
 - **服务生命周期**：`status` 查看运行状态、`stop` 优雅停止、`logs` 跟踪日志，部署状态自动持久化
 - **性能评测**：流式压测吞吐 / 首 token 延迟 / P95 / TPOT / 显存，输出 table / JSON / Markdown 报告
 - **AI 排障**：内置 14 条真实踩坑规则，喂日志即出根因和修复方案，critical 级别自动失败退出
-- **机器可读输出**：所有命令支持 `--format json`，进度提示走 stderr，stdout 只有纯 JSON，便于接入 CI
+- **机器可读输出**：除 `version` 外所有命令支持 `--format json`，进度提示走 stderr，stdout 只有纯 JSON，便于接入 CI
 - **趣味进度反馈**：init / deploy / bench / doctor 全部带进度条 + 各命令专属颜文字话术轮换
 
 ## 安装
@@ -53,19 +54,22 @@ pip install mxdeploy
 # 1. 环境体检 —— 检测 mx-smi / torch(+metax) / vLLM(+maca)
 mxdeploy init
 
-# 2. 一键部署模型（HF 模型自动下载 + 进度条）
+# 2. 先看参数建议 —— 按实测显存推演量化 / util / max-model-len（只建议，不改配置）
+mxdeploy recommend Qwen/Qwen2.5-7B-Instruct
+
+# 3. 一键部署模型（HF 模型自动下载 + 进度条）
 mxdeploy deploy Qwen/Qwen2.5-3B-Instruct
 
-# 3. 查看服务状态
+# 4. 查看服务状态
 mxdeploy status
 
-# 4. 性能测试，出报告（自动探测已部署模型）
+# 5. 性能测试，出报告（自动探测已部署模型）
 mxdeploy bench
 
-# 5. AI 排障 —— 把报错日志喂给它
+# 6. AI 排障 —— 把报错日志喂给它
 mxdeploy doctor deploy.log
 
-# 6. 查看日志 / 停止服务
+# 7. 查看日志 / 停止服务
 mxdeploy logs --port 8000
 mxdeploy stop --port 8000
 ```
@@ -75,6 +79,7 @@ mxdeploy stop --port 8000
 | 命令 | 功能 |
 |------|------|
 | `mxdeploy init` | 环境体检：mx-smi / torch / vLLM / 系统信息（秒级） |
+| `mxdeploy recommend <model>` | 参数推荐：按实测显存推演量化 / util / max-model-len / eager（只建议） |
 | `mxdeploy deploy <model>` | 一键部署：模型下载 → 精度检查 → 配置生成 → 服务拉起 → 健康检查 |
 | `mxdeploy bench` | 性能测试：吞吐 / TTFT / P95 / TPOT / 显存（自动探测模型） |
 | `mxdeploy doctor <log>` | AI 排障：规则引擎命中根因 + 修复方案 |
@@ -83,6 +88,32 @@ mxdeploy stop --port 8000
 | `mxdeploy stop` | 停止服务（支持 `--port` / `--model` / `--all`） |
 | `mxdeploy logs` | 查看部署服务日志（支持 `--follow` 跟踪） |
 | `mxdeploy version` | 版本信息 |
+
+### recommend 示例（16G vGPU 实跑输出）
+
+```console
+$ mxdeploy recommend Qwen/Qwen2.5-14B-Instruct-GPTQ-Int4 --gpu-memory-mb 16000 --no-remote
+参数推荐 — Qwen/Qwen2.5-14B-Instruct-GPTQ-Int4
+实测环境: 未知，显存配额 16000 MB
+参数量: 约 14B　KV/token: 168 KB（估算（±50%，未读到 config.json））
+
+⚠ 模型名标注为 INT4，仅按该精度推演；若要换其他精度，需改用对应量化版本的模型
+⚠ 未读到 config.json，推荐长度未按模型最大上下文截断；请确认模型支持 2048 
+长度，否则按模型上限调小
+
+✓ 推荐配置
+┌──────────────────────────┬────────┬─────────────────────────────────┐
+│ 参数                     │ 推荐值 │ 说明                            │
+├──────────────────────────┼────────┼─────────────────────────────────┤
+│ 量化                     │ INT4   │ 模型名已标注 INT4，按该精度推演 │
+│ --gpu-memory-utilization │ 0.8    │ 不建议超过 0.85（MEM-002）      │
+│ --max-model-len          │ 2048   │ KV 预算 451 MB 推算             │
+│ --enforce-eager          │ 是     │ 跳过 torch.compile              │
+└──────────────────────────┴────────┴─────────────────────────────────┘
+```
+
+推演不出可用配置时退出码为 1（与 `stop` / `doctor` 的「无结果即非零」约定一致）。
+完整输出含推理依据与其他精度推演，见 [docs/TUTORIAL.md](docs/TUTORIAL.md)。
 
 ## 实测数据（模力方舟曦云 C500 16G vGPU，统一：并发8/请求50/max_tokens 256/util 0.8）
 
@@ -136,12 +167,14 @@ mxdeploy stop --port 8000
 
 ```
 mxdeploy/
-├── cli.py              # 命令入口（init/deploy/bench/doctor/status/stop/logs）
+├── cli.py              # 命令入口（init/recommend/deploy/bench/doctor/status/stop/logs）
 ├── output.py           # 机器可读输出（JSON 绕开 rich 渲染，保证 stdout 纯净）
 ├── service.py          # 服务生命周期管理（status/stop/logs）
 ├── tips.py             # 各命令专属颜文字话术池
 ├── envcheck/           # 环境体检：mx-smi / torch / vLLM / 系统信息
 ├── deploy/             # 部署：精度检查、配置生成、模型下载、服务拉起
+│   ├── planner.py      # 参数推荐引擎（显存预算推演，常数均标注来源）
+│   ├── recommend.py    # recommend 命令（只建议，不改配置）
 │   └── state.py        # 部署状态持久化（~/.mxdeploy/state.json）
 ├── bench/              # 压测：吞吐 / TTFT / P95 / TPOT / 显存
 ├── doctor/             # 排障：规则匹配 + 修复建议
@@ -161,7 +194,7 @@ mxdeploy/
 git clone https://github.com/leo1852098393-blip/mxdeploy
 cd mxdeploy
 pip install -e ".[dev]"
-pytest        # 148 tests
+pytest        # 190 tests
 ```
 
 贡献指南见 [CONTRIBUTING.md](CONTRIBUTING.md)，行为准则见 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)，
