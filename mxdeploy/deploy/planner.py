@@ -72,6 +72,25 @@ CONSERVATIVE_NOTE = (
 # 量化方案按质量从高到低排列
 QUANT_ORDER = ("fp16", "int8", "int4")
 
+# ============================================================
+# 并发上限（容量信息，不是 --max-num-seqs 建议值）
+# ============================================================
+CONCURRENCY_NOTE = (
+    "满长度并发上限是 KV 容量信息，**不是** --max-num-seqs 的建议值："
+    "vLLM 会按 KV 容量自动调度、满了就抢占，硬设上限反而可能限制吞吐"
+)
+
+# ============================================================
+# 张量并行（TP）推演
+# ============================================================
+# TP 候选档位（vLLM 要求为 2 的幂）
+TP_CANDIDATES = (1, 2, 4, 8)
+# 知识库 14 条规则中没有任何多卡 / 张量并行记录，TP 支持性未经真机验证
+TP_UNVERIFIED_NOTE = (
+    "TP 推演**未在真机验证**：vllm_metax 0.17 + MACA 3.5.3 的多卡支持性"
+    "在知识库中无记录，以下仅为显存分片推演，落地前需实测确认"
+)
+
 
 @dataclass
 class Plan:
@@ -84,6 +103,8 @@ class Plan:
     max_model_len: int
     enforce_eager: bool
     fits: bool
+    # KV 预算最多能支撑多少条「每条都跑满 max_model_len」的并发
+    full_len_concurrency: int = 0
     notes: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
@@ -95,6 +116,7 @@ class Plan:
             "max_model_len": self.max_model_len,
             "enforce_eager": self.enforce_eager,
             "fits": self.fits,
+            "full_len_concurrency": self.full_len_concurrency,
             "notes": list(self.notes),
         }
 
@@ -115,6 +137,8 @@ class Recommendation:
     chosen: Optional[Plan]
     reasons: list[str]
     warnings: list[str]
+    # TP 推演（显存分片），verified 恒为 False —— 真机未验证
+    tp_plan: Optional[dict] = None
 
     def to_dict(self) -> dict:
         return {
@@ -129,6 +153,7 @@ class Recommendation:
             "chosen": self.chosen.to_dict() if self.chosen else None,
             # plans 含全部精度推演（含 chosen），便于调用方自行比对
             "plans": [p.to_dict() for p in self.plans],
+            "tp_plan": self.tp_plan,
             "reasons": list(self.reasons),
             "warnings": list(self.warnings),
         }
@@ -249,6 +274,13 @@ def _build_plan(
     if not fits:
         notes.append(f"显存不足：可用 KV 预算仅 {max(kv_budget, 0)} MB，支撑不了 {MIN_USABLE_LEN} 长度")
 
+    # 满长度并发上限：KV 预算 / 单条跑满 max_model_len 的 KV 占用
+    concurrency = 0
+    if fits and max_len > 0 and kv_bytes_per_token > 0:
+        per_seq_bytes = max_len * kv_bytes_per_token
+        concurrency = int(max(kv_budget, 0) * 1024 * 1024 // per_seq_bytes)
+        notes.append(f"满长度并发上限约 {concurrency} 条（{CONCURRENCY_NOTE}）")
+
     return Plan(
         quantization=quantization,
         weight_mb=weight_mb,
@@ -257,8 +289,49 @@ def _build_plan(
         max_model_len=max_len,
         enforce_eager=eager,
         fits=fits,
+        full_len_concurrency=concurrency,
         notes=notes,
     )
+
+
+def _min_tp(weight_mb: int, per_card_mb: int, util: float, gpu_count: int) -> int:
+    """返回能装下权重的最小 TP 档位；0 表示最大档位也装不下。"""
+    if gpu_count <= 1:
+        return 1 if weight_mb + RUNTIME_OVERHEAD_MB + COMPILE_RESERVE_MB <= per_card_mb * util else 0
+    usable = per_card_mb * util
+    reserve = RUNTIME_OVERHEAD_MB + COMPILE_RESERVE_MB
+    for n in TP_CANDIDATES:
+        if n > gpu_count:
+            break
+        # TP 下权重按卡分片，KV cache 同样分片
+        if weight_mb / n + reserve <= usable:
+            return n
+    return 0
+
+
+def _suggest_tp(
+    params_b: float,
+    per_card_mb: int,
+    util: float,
+    gpu_count: int,
+    quant_candidates: tuple[str, ...],
+) -> Optional[dict]:
+    """按显存分片推演 TP 档位；结果恒为未验证，仅供容量参考。"""
+    if per_card_mb <= 0 or gpu_count <= 0:
+        return None
+    for quant in quant_candidates:
+        weight_mb = int(params_b * WEIGHT_GB_PER_B[quant] * 1024)
+        n = _min_tp(weight_mb, per_card_mb, util, gpu_count)
+        if n:
+            return {
+                "quantization": quant,
+                "tensor_parallel_size": n,
+                "weight_mb": weight_mb,
+                "per_card_weight_mb": int(weight_mb / n),
+                "verified": False,
+                "note": TP_UNVERIFIED_NOTE,
+            }
+    return None
 
 
 # ============================================================
@@ -319,15 +392,16 @@ def recommend(
     plans: list[Plan] = []
     chosen: Optional[Plan] = None
 
+    # 模型名已带量化后缀时，权重精度是固定的，不能再按 FP16 推演（换精度需换模型版本）
+    candidates = QUANT_ORDER if detected_precision == "fp16" else (detected_precision,)
+    if detected_precision != "fp16":
+        warnings.append(
+            f"模型名标注为 {detected_precision.upper()}，仅按该精度推演；"
+            "若要换其他精度，需改用对应量化版本的模型"
+        )
+
     if params_b and gpu_memory_mb > 0 and kv_bytes > 0:
         prefer_eager = detected_precision == "int4"  # MISC-005：GPTQ-Int4 compile 模式有 fused 层检查 bug
-        # 模型名已带量化后缀时，权重精度是固定的，不能再按 FP16 推演（换精度需换模型版本）
-        candidates = QUANT_ORDER if detected_precision == "fp16" else (detected_precision,)
-        if detected_precision != "fp16":
-            warnings.append(
-                f"模型名标注为 {detected_precision.upper()}，仅按该精度推演；"
-                "若要换其他精度，需改用对应量化版本的模型"
-            )
         for quant in candidates:
             plan = _build_plan(
                 quantization=quant,
@@ -375,6 +449,18 @@ def recommend(
     elif gpu_memory_mb > 0:
         reasons.append(f"显存配额 {gpu_memory_mb} MB；因参数量未知，仅给出默认建议")
 
+    # TP 推演：单卡装不下时给出分片档位（恒为未验证，仅供容量参考）
+    tp_plan: Optional[dict] = None
+    if params_b and gpu_memory_mb > 0:
+        tp_plan = _suggest_tp(params_b, gpu_memory_mb, util, gpu_count, candidates)
+        if tp_plan and tp_plan["tensor_parallel_size"] > 1:
+            warnings.append(TP_UNVERIFIED_NOTE)
+            if chosen is None:
+                reasons.append(
+                    f"单卡放不下，但 {tp_plan['tensor_parallel_size']} 卡 TP 可容纳 "
+                    f"{tp_plan['quantization'].upper()} 权重（每卡约 {tp_plan['per_card_weight_mb']} MB，未验证）"
+                )
+
     reasons.append(
         f"显存利用率建议 {util}：MEM-002 实测 16G vGPU 上 util 0.9 触发 torch.compile "
         f"autotune OOM，0.8 安全；不建议超过 {MAX_SAFE_UTIL}"
@@ -393,4 +479,5 @@ def recommend(
         chosen=chosen,
         reasons=reasons,
         warnings=warnings,
+        tp_plan=tp_plan,
     )

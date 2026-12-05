@@ -12,7 +12,9 @@
 - **修复 CI 纯 CPU 环境因缺 torch 而失败**：测试不再依赖本机安装 torch，改为强制走包元数据慢路径 + `sys.modules` 注入假 torch；项目 CI 首次全绿
 - **依赖升级**：`actions/checkout` 4 → 7、`actions/setup-python` 5 → 7
 - **文档**：`docs/TUTORIAL.md` 全文重写对齐真实 CLI（原文档有 5 处命令根本不存在），新增 recommend 章节；README 补充 bench 指标口径说明（吞吐为单流 per-stream、tokens 实为字符数）与 recommend 示例；示例输出均取自真实运行
-- 190 项测试全绿（新增 42 项 recommend 用例）
+- **recommend 补「满长度并发上限」**：按 KV 预算 ÷ 单条跑满上下文的 KV 占用给出容量信息，并在输出中明确说明**不是** `--max-num-seqs` 的建议值（vLLM 会自动调度与抢占，硬设上限反而压吞吐）
+- **recommend 补多卡 TP 推演**：单卡装不下时按显存分片给出最小 TP 档位（1/2/4/8），新增 `--gpu-count`；结果恒带 `verified: false` 与「未在真机验证」警告——vllm_metax 0.17 + MACA 3.5.3 的多卡支持性在知识库中无记录，落地前必须实测
+- 204 项测试全绿（recommend 累计新增 56 项：42 项预算推演与知识库回归 + 14 项并发上限与 TP）
 
 ## 0.4.0 (2026-11-28) — 工程化与社区基建（入选青年开源专项基金种子计划基础级）
 

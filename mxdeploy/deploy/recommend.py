@@ -19,6 +19,20 @@ console = Console()
 err_console = Console(stderr=True)
 
 
+def _render_tp(rec: Recommendation) -> None:
+    """多卡 TP 推演（恒为未验证，仅供容量参考）。"""
+    if not rec.tp_plan or rec.tp_plan["tensor_parallel_size"] <= 1:
+        return
+    tp = rec.tp_plan
+    console.print()
+    console.print("[bold]多卡 TP 推演（未验证）[/]")
+    console.print(
+        f"  · {tp['tensor_parallel_size']} 卡张量并行可容纳 {tp['quantization'].upper()} 权重"
+        f"（每卡约 {tp['per_card_weight_mb']} MB）"
+    )
+    console.print(f"  · [yellow]{tp['note']}[/]")
+
+
 def _render(rec: Recommendation) -> None:
     """人类可读输出。"""
     gpu_desc = f"{rec.gpu_model} × {rec.gpu_count}" if rec.gpu_count else rec.gpu_model
@@ -42,7 +56,9 @@ def _render(rec: Recommendation) -> None:
         if not rec.plans:
             console.print("  缺少参数量或显存信息，无法推演预算")
         else:
-            console.print(f"  三种精度均无法支撑 {MIN_USABLE_LEN} 上下文长度")
+            quants = " / ".join(p.quantization.upper() for p in rec.plans)
+            console.print(f"  {quants} 均无法在单卡上支撑 {MIN_USABLE_LEN} 上下文长度")
+        _render_tp(rec)
         return
 
     c = rec.chosen
@@ -72,6 +88,12 @@ def _render(rec: Recommendation) -> None:
         "是" if c.enforce_eager else "否",
         "跳过 torch.compile" if c.enforce_eager else "保留 compile，性能更好",
     )
+    if c.full_len_concurrency:
+        table.add_row(
+            "满长度并发上限",
+            f"约 {c.full_len_concurrency} 条",
+            "KV 容量信息，非 --max-num-seqs 建议值",
+        )
     console.print(table)
 
     console.print()
@@ -101,6 +123,8 @@ def _render(rec: Recommendation) -> None:
             )
         console.print(alt)
 
+    _render_tp(rec)
+
     console.print()
     console.print("[dim]本命令只给建议，不会修改任何配置，也不会启动服务。[/]")
     console.print(
@@ -121,7 +145,12 @@ def run(
     gpu_memory_mb: int = typer.Option(
         None,
         "--gpu-memory-mb",
-        help="手动指定显存配额（MB），跳过 mx-smi 检测（便于在没有国产 GPU 的机器上试算）",
+        help="手动指定单卡显存配额（MB），跳过 mx-smi 检测（便于在没有国产 GPU 的机器上试算）",
+    ),
+    gpu_count: int = typer.Option(
+        1,
+        "--gpu-count",
+        help="卡数（仅在 --gpu-memory-mb 手动模式下生效，用于 TP 推演）",
     ),
     no_remote: bool = typer.Option(
         False,
@@ -138,6 +167,7 @@ def run(
     rec = build_recommendation(
         model=model,
         gpu_memory_mb=gpu_memory_mb,
+        gpu_count=gpu_count if gpu_memory_mb else 0,
         util=util,
         allow_remote_config=not no_remote,
     )

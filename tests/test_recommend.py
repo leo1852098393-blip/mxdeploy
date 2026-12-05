@@ -238,6 +238,7 @@ class TestToDict:
             "detected_precision",
             "chosen",
             "plans",
+            "tp_plan",
             "reasons",
             "warnings",
         }
@@ -256,8 +257,100 @@ class TestToDict:
             "max_model_len",
             "enforce_eager",
             "fits",
+            "full_len_concurrency",
             "notes",
         }
+
+
+class TestConcurrency:
+    """满长度并发上限：容量信息，不是 --max-num-seqs 建议值。"""
+
+    def test_3b_16g_concurrency(self):
+        rec = recommend("Qwen/Qwen2.5-3B-Instruct", gpu_memory_mb=16000, allow_remote_config=False)
+        c = rec.chosen
+        # KV 预算 4608 MB / (32768 × 36 KB) = 4
+        assert c.full_len_concurrency == 4
+
+    def test_matches_formula(self):
+        rec = recommend("Qwen/Qwen2.5-7B-Instruct", gpu_memory_mb=64000, allow_remote_config=False)
+        c = rec.chosen
+        expected = c.kv_budget_mb * 1024 * 1024 // (c.max_model_len * rec.kv_bytes_per_token)
+        assert c.full_len_concurrency == expected
+
+    def test_zero_when_not_fit(self):
+        rec = recommend("Qwen/Qwen2.5-14B-Instruct", gpu_memory_mb=4000, allow_remote_config=False)
+        assert all(p.full_len_concurrency == 0 for p in rec.plans)
+
+    def test_note_warns_against_max_num_seqs(self):
+        rec = recommend("Qwen/Qwen2.5-3B-Instruct", gpu_memory_mb=16000, allow_remote_config=False)
+        note = " ".join(rec.chosen.notes)
+        assert "--max-num-seqs" in note
+        assert "抢占" in note
+
+    def test_bigger_budget_more_concurrency(self):
+        small = recommend("Qwen/Qwen2.5-7B-Instruct", gpu_memory_mb=16000, allow_remote_config=False)
+        big = recommend("Qwen/Qwen2.5-7B-Instruct", gpu_memory_mb=64000, allow_remote_config=False)
+        assert big.chosen.full_len_concurrency > small.chosen.full_len_concurrency
+
+
+class TestTensorParallel:
+    """TP 推演：恒为未验证，仅供容量参考。"""
+
+    def test_single_card_no_tp(self):
+        rec = recommend(
+            "Qwen/Qwen2.5-3B-Instruct", gpu_memory_mb=16000, gpu_count=1, allow_remote_config=False
+        )
+        assert rec.tp_plan["tensor_parallel_size"] == 1
+
+    def test_two_cards_14b_uses_int8_tp2(self):
+        rec = recommend(
+            "Qwen/Qwen2.5-14B-Instruct", gpu_memory_mb=16000, gpu_count=2, allow_remote_config=False
+        )
+        # FP16 双卡仍装不下（14336+2048 > 12800），退到 INT8 × 2
+        assert rec.tp_plan["quantization"] == "int8"
+        assert rec.tp_plan["tensor_parallel_size"] == 2
+
+    def test_four_cards_14b_uses_fp16_tp4(self):
+        rec = recommend(
+            "Qwen/Qwen2.5-14B-Instruct", gpu_memory_mb=16000, gpu_count=4, allow_remote_config=False
+        )
+        assert rec.tp_plan["quantization"] == "fp16"
+        assert rec.tp_plan["tensor_parallel_size"] == 4
+
+    def test_never_exceeds_gpu_count(self):
+        rec = recommend(
+            "Qwen/Qwen2.5-72B-Instruct", gpu_memory_mb=16000, gpu_count=2, allow_remote_config=False
+        )
+        assert rec.tp_plan is None or rec.tp_plan["tensor_parallel_size"] <= 2
+
+    def test_always_marked_unverified(self):
+        rec = recommend(
+            "Qwen/Qwen2.5-14B-Instruct", gpu_memory_mb=16000, gpu_count=4, allow_remote_config=False
+        )
+        assert rec.tp_plan["verified"] is False
+        assert "未在真机验证" in rec.tp_plan["note"]
+
+    def test_multi_card_warns(self):
+        rec = recommend(
+            "Qwen/Qwen2.5-14B-Instruct", gpu_memory_mb=16000, gpu_count=2, allow_remote_config=False
+        )
+        assert any("未在真机验证" in w for w in rec.warnings)
+
+    def test_tp_not_recommended_for_quantized_model(self):
+        """模型名带 INT4 后缀时，TP 推演也只按 INT4。"""
+        rec = recommend(
+            "Qwen/Qwen2.5-14B-Instruct-GPTQ-Int4",
+            gpu_memory_mb=16000,
+            gpu_count=4,
+            allow_remote_config=False,
+        )
+        assert rec.tp_plan["quantization"] == "int4"
+
+    def test_no_tp_plan_when_card_count_unknown(self):
+        """卡数未知（gpu_count=0）时不做 TP 推演，避免凭空猜测。"""
+        rec = recommend("Qwen/Qwen2.5-3B-Instruct", gpu_memory_mb=16000, allow_remote_config=False)
+        assert rec.gpu_count == 0
+        assert rec.tp_plan is None
 
 
 class TestCli:
@@ -313,6 +406,26 @@ class TestCli:
             )
         assert result.exit_code == 0
         mock_smi.assert_not_called()
+
+    def test_gpu_count_enables_tp_plan(self):
+        result = runner.invoke(
+            app,
+            [
+                "recommend",
+                "Qwen/Qwen2.5-14B-Instruct",
+                "--gpu-memory-mb",
+                "16000",
+                "--gpu-count",
+                "4",
+                "--no-remote",
+                "--format",
+                "json",
+            ],
+        )
+        assert result.exit_code == 0
+        payload = json.loads(result.stdout)
+        assert payload["tp_plan"]["tensor_parallel_size"] == 4
+        assert payload["tp_plan"]["verified"] is False
 
 
 class TestBuildConfigMemory:
