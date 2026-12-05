@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from importlib.metadata import PackageNotFoundError
 from unittest import mock
 
 from mxdeploy.envcheck.detector import (
@@ -118,16 +119,41 @@ class TestCheckTorch:
             assert "适配版" in result.hint
 
     def test_metax_marker(self):
-        # 本机装有 torch，只 patch 版本号，避免污染模块
-        with mock.patch("torch.__version__", "2.6.0+metax"):
+        # 不依赖本机是否安装 torch：强制走慢路径（包元数据查不到）并注入假 torch 模块，
+        # 保证 CI 纯 CPU 环境（无 torch）也能跑通。
+        fake = mock.Mock()
+        fake.__version__ = "2.6.0+metax"
+        fake.cuda.is_available.return_value = False
+        with mock.patch(
+            "importlib.metadata.version", side_effect=PackageNotFoundError("torch")
+        ), mock.patch.dict("sys.modules", {"torch": fake}):
             result = check_torch()
             assert result.status == STATUS_OK
             assert "适配版" in result.hint
 
     def test_plain_torch_warns(self):
-        with mock.patch("torch.__version__", "2.8.0+cpu"):
+        # 公版 torch（无 +metax 标记）且未检测到国产设备 → 警告
+        fake = mock.Mock()
+        fake.__version__ = "2.8.0+cpu"
+        fake.cuda.is_available.return_value = False
+        with mock.patch(
+            "importlib.metadata.version", side_effect=PackageNotFoundError("torch")
+        ), mock.patch.dict("sys.modules", {"torch": fake}):
             result = check_torch()
             assert result.status == STATUS_WARN
+
+    def test_metax_device_without_marker_warns(self):
+        # 检测到国产设备但版本无 +metax 标记 → 警告并提示确认适配版
+        fake = mock.Mock()
+        fake.__version__ = "2.8.0"
+        fake.cuda.is_available.return_value = True
+        fake.cuda.get_device_name.return_value = "MetaX C500"
+        with mock.patch(
+            "importlib.metadata.version", side_effect=PackageNotFoundError("torch")
+        ), mock.patch.dict("sys.modules", {"torch": fake}):
+            result = check_torch()
+            assert result.status == STATUS_WARN
+            assert "国产设备" in result.hint
 
     def test_no_torch(self):
         # sys.modules 置 None 使 import torch 抛 ImportError

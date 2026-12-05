@@ -159,7 +159,7 @@ mxdeploy/
 git clone https://github.com/leo1852098393-blip/mxdeploy
 cd mxdeploy
 pip install -e ".[dev]"
-pytest        # 124 tests
+pytest        # 138 tests
 ```
 
 贡献指南见 [CONTRIBUTING.md](CONTRIBUTING.md)，行为准则见 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)，

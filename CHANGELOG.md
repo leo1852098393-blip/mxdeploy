@@ -14,7 +14,7 @@
 - **社区基建**：新增 CONTRIBUTING.md（含知识库规则贡献流程）、CODE_OF_CONDUCT.md、SECURITY.md、issue/PR 模板、dependabot 配置
 - **README 重写**：补充入选信息、问题场景、命令总览、项目结构、可复现安装说明
 - **版本号单一来源**：pyproject.toml / setup.cfg / `mxdeploy.__version__` 三处一致，由 tests/test_packaging.py 保证
-- 124 项测试全绿（新增 32 项：服务状态、CLI 契约、打包元数据一致性）
+- 137 项测试全绿（新增 45 项：服务状态、CLI 契约、打包元数据一致性）
 
 ## 0.2.3 (2026-08-14) — 知识库 +2 规则（14 条）
 
